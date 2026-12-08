@@ -473,19 +473,8 @@ def main() -> None:
             raise ValueError(f"Checksum split {name} berubah; hentikan training")
 
     split_files = manifest.get("split_files", {})
-    train_rows = read_jsonl(prepared / split_files.get("train", "train_conversations.jsonl.gz"))
-    val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
-
     train_limit = args.max_train_records or (16 if args.smoke_test else None)
     validation_limit = args.max_validation_records or (8 if args.smoke_test else cfg.validation_records)
-
-    train_rng = random.Random(cfg.seed)
-    validation_rng = random.Random(cfg.validation_seed)
-    train_rng.shuffle(train_rows)
-    validation_rng.shuffle(val_rows)
-    if train_limit:
-        train_rows = balanced_by_task(train_rows, train_limit)
-    val_rows = balanced_by_task(val_rows, validation_limit)
 
     model, tokenizer = load_model_and_tokenizer(cfg, use_bf16=use_bf16)
 
@@ -517,6 +506,7 @@ def main() -> None:
     cache_dir = cache_root / cache_key
     arrow_tmp_root = prepared / ".arrow_build"
 
+    val_rows: list[dict] = []
     train_cached_count = is_cache_complete(cache_dir / "train")
     val_cached_count = is_cache_complete(cache_dir / "eval")
     if train_cached_count is not None and val_cached_count is not None:
@@ -528,7 +518,7 @@ def main() -> None:
         val_ds = Dataset.from_dict({"messages": [placeholder_messages] * val_cached_count})
         print(
             f"Reuse cache terverifikasi: train={train_cached_count}, eval={val_cached_count}; "
-            "skip split/tokenisasi ulang.",
+            "skip pembacaan ulang JSONL & tokenisasi.",
             flush=True,
         )
     elif args.resume and (cache_dir / "train").is_dir() and (cache_dir / "eval").is_dir():
@@ -542,6 +532,16 @@ def main() -> None:
         val_ds = Dataset.from_dict({"messages": [placeholder_messages] * val_count})
         print(f"Resume cache: train={train_count}, eval={val_count}; tidak membuat split/tokenisasi ulang.", flush=True)
     else:
+        train_rows = read_jsonl(prepared / split_files.get("train", "train_conversations.jsonl.gz"))
+        val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
+        train_rng = random.Random(cfg.seed)
+        validation_rng = random.Random(cfg.validation_seed)
+        train_rng.shuffle(train_rows)
+        validation_rng.shuffle(val_rows)
+        if train_limit:
+            train_rows = balanced_by_task(train_rows, train_limit)
+        val_rows = balanced_by_task(val_rows, validation_limit)
+
         filter_overlong = bool(args.smoke_filter_overlong or args.smoke_test)
         train_ds = make_arrow_dataset(
             train_rows,
@@ -560,9 +560,14 @@ def main() -> None:
             filter_overlong=filter_overlong,
         )
         print(f"Train targets: {len(train_ds)} | validation targets: {len(val_ds)}")
+        del train_rows
+        gc.collect()
 
-    del train_rows
-    gc.collect()
+    if not val_rows and not args.skip_generation_eval and not args.pretokenize_only:
+        val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
+        validation_rng = random.Random(cfg.validation_seed)
+        validation_rng.shuffle(val_rows)
+        val_rows = balanced_by_task(val_rows, validation_limit)
 
     rclone_dest = (args.rclone_dest or os.environ.get("RCLONE_REMOTE_DEST") or "").strip() or None
     if rclone_dest:
