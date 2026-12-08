@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--run-name", default="merged-model")
     args = parser.parse_args()
 
+    import unsloth  # noqa: F401
     import torch
 
     if not torch.cuda.is_available():
