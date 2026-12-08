@@ -1,0 +1,104 @@
+{
+  "tim2_train": 24696,
+  "tim2_validation": 513,
+  "tim2_test": 513,
+  "synthetic_test": 1597,
+  "synthetic_train": 39372,
+  "synthetic_validation": 1602,
+  "source_records": 25722,
+  "synthetic_records": 42571,
+  "topic_count": 839,
+  "task_counts": {
+    "train": {
+      "tim2": {
+        "esai": 2744,
+        "flashcard": 2744,
+        "judging": 2744,
+        "matching": 2744,
+        "materi": 2744,
+        "mindmap": 2744,
+        "pilgan": 2744,
+        "pretest": 2744,
+        "true_false": 2744
+      },
+      "synthetic": {
+        "esai": 9655,
+        "judging": 7810,
+        "matching": 3233,
+        "materi": 7777,
+        "pilgan": 7657,
+        "true_false": 3240
+      }
+    },
+    "validation": {
+      "tim2": {
+        "esai": 57,
+        "flashcard": 57,
+        "judging": 57,
+        "matching": 57,
+        "materi": 57,
+        "mindmap": 57,
+        "pilgan": 57,
+        "pretest": 57,
+        "true_false": 57
+      },
+      "synthetic": {
+        "esai": 520,
+        "judging": 314,
+        "matching": 121,
+        "materi": 270,
+        "pilgan": 250,
+        "true_false": 127
+      }
+    },
+    "test": {
+      "tim2": {
+        "esai": 57,
+        "flashcard": 57,
+        "judging": 57,
+        "matching": 57,
+        "materi": 57,
+        "mindmap": 57,
+        "pilgan": 57,
+        "pretest": 57,
+        "true_false": 57
+      },
+      "synthetic": {
+        "esai": 410,
+        "judging": 280,
+        "matching": 124,
+        "materi": 330,
+        "pilgan": 340,
+        "true_false": 113
+      }
+    }
+  },
+  "seed": 42,
+  "target_ratios": {
+    "train": 0.94,
+    "validation": 0.03,
+    "test": 0.03
+  },
+  "split_method": "macro_task_and_total_proportional_subtopic_grouped",
+  "source": "all.jsonl",
+  "source_repo": null,
+  "source_revision": null,
+  "source_uri": null,
+  "synthetic": "sft_final_tim5_emosiConv_clean.jsonl",
+  "input_sha256": {
+    "tim2": "0511769b519e884bb376a91dbca0426c97074726e5376a8dad5a4beafb9f19da",
+    "synthetic": "b8c8ced5a0c67070cf2cfb8d4472857cc40565c75e24444d052f706de02c2aee"
+  },
+  "split_files": {
+    "train": "train_conversations.jsonl.gz",
+    "validation": "validation_conversations.jsonl.gz",
+    "test": "test_conversations.jsonl.gz"
+  },
+  "split_sha256": {
+    "train": "68eb01fe2520c795dc5bbc33748a7ce69b770d830f8dd6d0dfd686fe7a6a0a3b",
+    "validation": "2f26f90345fe051ee3f080065c0ab861d67e336937893ea019c00df50d06fe2f",
+    "test": "e3949403358a60afde39db4c81c8afed557c9e4824cc0df86a6ee0721a7294ed"
+  },
+  "assignment_file": "split_assignments.jsonl.gz",
+  "assignment_sha256": "fcbcb64a1c2697f447e39c6c6767fd90bc2b291ea021ae75868f01ba3bf7b005"
+}
