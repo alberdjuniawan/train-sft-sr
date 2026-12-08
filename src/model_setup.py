@@ -21,7 +21,7 @@ def load_model_and_tokenizer(
     from unsloth import FastModel
 
     model_source = adapter_path if adapter_path else cfg.model_id
-    gc_mode = "unsloth" if cfg.use_gradient_checkpointing else False
+    gc_mode = bool(cfg.use_gradient_checkpointing)
 
     model, processor = FastModel.from_pretrained(
         model_name=model_source,
