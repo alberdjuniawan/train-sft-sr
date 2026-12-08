@@ -1,0 +1,591 @@
+{
+  "tokenizer_id": "aitf-ub-b2-2026/ub-sr-all-cpt",
+  "vocab_size": 248044,
+  "has_chat_template": true,
+  "dedup_enabled": false,
+  "files": {
+    "train_conversations.jsonl.gz": {
+      "path": "/home/berdangry/Documents/sintesis_dataset_sft/ub-sr-05-b300-sft/data/prepared/train_conversations.jsonl.gz",
+      "totals": {
+        "records": 64068,
+        "skipped_duplicates": 0,
+        "messages": 671894,
+        "assistant_turns": 303913,
+        "chatml_tokens": 279000788,
+        "assistant_chatml_tokens": 172268064,
+        "prompt_context_tokens": 106732724,
+        "raw_content_tokens": 275385047,
+        "raw_assistant_content_tokens": 171707880,
+        "characters_raw_content": 1091967344
+      },
+      "chatml_length_distribution": {
+        "count": 64068,
+        "min": 887,
+        "mean": 4354.76,
+        "p50": 4078.0,
+        "p90": 7205.0,
+        "p95": 7750.0,
+        "p99": 8740.3,
+        "max": 11838,
+        "exceeding_max_length": {
+          "4096": 31815,
+          "6144": 14850,
+          "8192": 1637,
+          "10240": 54,
+          "12288": 0,
+          "16384": 0,
+          "32768": 0
+        }
+      },
+      "by_task": {
+        "esai": {
+          "records": 12399,
+          "assistant_turns": 72263,
+          "chatml_tokens": 74413510,
+          "assistant_chatml_tokens": 51112441,
+          "raw_content_tokens": 73579289,
+          "max_chatml_tokens": 11776,
+          "mean_chatml_tokens": 6001.57
+        },
+        "flashcard": {
+          "records": 2744,
+          "assistant_turns": 2744,
+          "chatml_tokens": 3362418,
+          "assistant_chatml_tokens": 690693,
+          "raw_content_tokens": 3310282,
+          "max_chatml_tokens": 1919,
+          "mean_chatml_tokens": 1225.37
+        },
+        "judging": {
+          "records": 10554,
+          "assistant_turns": 59498,
+          "chatml_tokens": 35411297,
+          "assistant_chatml_tokens": 17626181,
+          "raw_content_tokens": 34721331,
+          "max_chatml_tokens": 6394,
+          "mean_chatml_tokens": 3355.25
+        },
+        "matching": {
+          "records": 5977,
+          "assistant_turns": 27011,
+          "chatml_tokens": 22971970,
+          "assistant_chatml_tokens": 11576653,
+          "raw_content_tokens": 22648067,
+          "max_chatml_tokens": 7086,
+          "mean_chatml_tokens": 3843.39
+        },
+        "materi": {
+          "records": 10521,
+          "assistant_turns": 52002,
+          "chatml_tokens": 31846984,
+          "assistant_chatml_tokens": 18921423,
+          "raw_content_tokens": 31232275,
+          "max_chatml_tokens": 5239,
+          "mean_chatml_tokens": 3026.99
+        },
+        "mindmap": {
+          "records": 2744,
+          "assistant_turns": 2744,
+          "chatml_tokens": 5538103,
+          "assistant_chatml_tokens": 2767557,
+          "raw_content_tokens": 5485967,
+          "max_chatml_tokens": 2878,
+          "mean_chatml_tokens": 2018.26
+        },
+        "pilgan": {
+          "records": 10401,
+          "assistant_turns": 57878,
+          "chatml_tokens": 69659462,
+          "assistant_chatml_tokens": 47899807,
+          "raw_content_tokens": 68987074,
+          "max_chatml_tokens": 11838,
+          "mean_chatml_tokens": 6697.38
+        },
+        "pretest": {
+          "records": 2744,
+          "assistant_turns": 2744,
+          "chatml_tokens": 11929741,
+          "assistant_chatml_tokens": 7992199,
+          "raw_content_tokens": 11877605,
+          "max_chatml_tokens": 6161,
+          "mean_chatml_tokens": 4347.57
+        },
+        "true_false": {
+          "records": 5984,
+          "assistant_turns": 27029,
+          "chatml_tokens": 23867303,
+          "assistant_chatml_tokens": 13681110,
+          "raw_content_tokens": 23543157,
+          "max_chatml_tokens": 7870,
+          "mean_chatml_tokens": 3988.52
+        }
+      },
+      "top_longest_records": [
+        {
+          "sample_id": "73d4a23eb84e957bcc35",
+          "task": "pilgan",
+          "turns": 11,
+          "chatml_tokens": 11838,
+          "assistant_chatml_tokens": 9230
+        },
+        {
+          "sample_id": "73d4a23eb84e957bcc35",
+          "task": "pilgan",
+          "turns": 10,
+          "chatml_tokens": 11794,
+          "assistant_chatml_tokens": 9099
+        },
+        {
+          "sample_id": "ce74185f6c53273593a9",
+          "task": "esai",
+          "turns": 11,
+          "chatml_tokens": 11776,
+          "assistant_chatml_tokens": 9497
+        },
+        {
+          "sample_id": "73d4a23eb84e957bcc35",
+          "task": "pilgan",
+          "turns": 9,
+          "chatml_tokens": 11607,
+          "assistant_chatml_tokens": 9067
+        },
+        {
+          "sample_id": "00e1c01782832a3f81d5",
+          "task": "pilgan",
+          "turns": 10,
+          "chatml_tokens": 11378,
+          "assistant_chatml_tokens": 8464
+        },
+        {
+          "sample_id": "73d4a23eb84e957bcc35",
+          "task": "pilgan",
+          "turns": 5,
+          "chatml_tokens": 11322,
+          "assistant_chatml_tokens": 8740
+        },
+        {
+          "sample_id": "ce74185f6c53273593a9",
+          "task": "esai",
+          "turns": 7,
+          "chatml_tokens": 11308,
+          "assistant_chatml_tokens": 9129
+        },
+        {
+          "sample_id": "787b3132d46260c00592",
+          "task": "pilgan",
+          "turns": 10,
+          "chatml_tokens": 11306,
+          "assistant_chatml_tokens": 8833
+        },
+        {
+          "sample_id": "ce74185f6c53273593a9",
+          "task": "esai",
+          "turns": 6,
+          "chatml_tokens": 11246,
+          "assistant_chatml_tokens": 9246
+        },
+        {
+          "sample_id": "787b3132d46260c00592",
+          "task": "pilgan",
+          "turns": 9,
+          "chatml_tokens": 11144,
+          "assistant_chatml_tokens": 8577
+        }
+      ],
+      "elapsed_seconds": 400.88
+    },
+    "validation_conversations.jsonl.gz": {
+      "path": "/home/berdangry/Documents/sintesis_dataset_sft/ub-sr-05-b300-sft/data/prepared/validation_conversations.jsonl.gz",
+      "totals": {
+        "records": 2115,
+        "skipped_duplicates": 0,
+        "messages": 26073,
+        "assistant_turns": 11979,
+        "chatml_tokens": 9660579,
+        "assistant_chatml_tokens": 5918314,
+        "prompt_context_tokens": 3742265,
+        "raw_content_tokens": 9521754,
+        "raw_assistant_content_tokens": 5897875,
+        "characters_raw_content": 38444608
+      },
+      "chatml_length_distribution": {
+        "count": 2115,
+        "min": 965,
+        "mean": 4567.65,
+        "p50": 4463.0,
+        "p90": 7203.4,
+        "p95": 7801.6,
+        "p99": 8585.7,
+        "max": 9222,
+        "exceeding_max_length": {
+          "4096": 1159,
+          "6144": 474,
+          "8192": 59,
+          "10240": 0,
+          "12288": 0,
+          "16384": 0,
+          "32768": 0
+        }
+      },
+      "by_task": {
+        "esai": {
+          "records": 577,
+          "assistant_turns": 3745,
+          "chatml_tokens": 3506798,
+          "assistant_chatml_tokens": 2313790,
+          "raw_content_tokens": 3464155,
+          "max_chatml_tokens": 9222,
+          "mean_chatml_tokens": 6077.64
+        },
+        "flashcard": {
+          "records": 57,
+          "assistant_turns": 57,
+          "chatml_tokens": 69229,
+          "assistant_chatml_tokens": 13544,
+          "raw_content_tokens": 68146,
+          "max_chatml_tokens": 1462,
+          "mean_chatml_tokens": 1214.54
+        },
+        "judging": {
+          "records": 371,
+          "assistant_turns": 2390,
+          "chatml_tokens": 1243804,
+          "assistant_chatml_tokens": 640266,
+          "raw_content_tokens": 1216565,
+          "max_chatml_tokens": 5541,
+          "mean_chatml_tokens": 3352.57
+        },
+        "matching": {
+          "records": 178,
+          "assistant_turns": 993,
+          "chatml_tokens": 719940,
+          "assistant_chatml_tokens": 368029,
+          "raw_content_tokens": 708408,
+          "max_chatml_tokens": 6275,
+          "mean_chatml_tokens": 4044.61
+        },
+        "materi": {
+          "records": 327,
+          "assistant_turns": 1739,
+          "chatml_tokens": 960003,
+          "assistant_chatml_tokens": 550130,
+          "raw_content_tokens": 939670,
+          "max_chatml_tokens": 4205,
+          "mean_chatml_tokens": 2935.79
+        },
+        "mindmap": {
+          "records": 57,
+          "assistant_turns": 57,
+          "chatml_tokens": 114907,
+          "assistant_chatml_tokens": 56707,
+          "raw_content_tokens": 113824,
+          "max_chatml_tokens": 2328,
+          "mean_chatml_tokens": 2015.91
+        },
+        "pilgan": {
+          "records": 307,
+          "assistant_turns": 1905,
+          "chatml_tokens": 2037965,
+          "assistant_chatml_tokens": 1375321,
+          "raw_content_tokens": 2016152,
+          "max_chatml_tokens": 9165,
+          "mean_chatml_tokens": 6638.32
+        },
+        "pretest": {
+          "records": 57,
+          "assistant_turns": 57,
+          "chatml_tokens": 231149,
+          "assistant_chatml_tokens": 151286,
+          "raw_content_tokens": 230066,
+          "max_chatml_tokens": 4734,
+          "mean_chatml_tokens": 4055.25
+        },
+        "true_false": {
+          "records": 184,
+          "assistant_turns": 1036,
+          "chatml_tokens": 776784,
+          "assistant_chatml_tokens": 449241,
+          "raw_content_tokens": 764768,
+          "max_chatml_tokens": 7171,
+          "mean_chatml_tokens": 4221.65
+        }
+      },
+      "top_longest_records": [
+        {
+          "sample_id": "307fd4c706258c1258b8",
+          "task": "esai",
+          "turns": 11,
+          "chatml_tokens": 9222,
+          "assistant_chatml_tokens": 6636
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 10,
+          "chatml_tokens": 9181,
+          "assistant_chatml_tokens": 6447
+        },
+        {
+          "sample_id": "e554b962be2ae71db42f",
+          "task": "pilgan",
+          "turns": 11,
+          "chatml_tokens": 9165,
+          "assistant_chatml_tokens": 6195
+        },
+        {
+          "sample_id": "307fd4c706258c1258b8",
+          "task": "esai",
+          "turns": 10,
+          "chatml_tokens": 9034,
+          "assistant_chatml_tokens": 6641
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 10,
+          "chatml_tokens": 9007,
+          "assistant_chatml_tokens": 6383
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 11,
+          "chatml_tokens": 8998,
+          "assistant_chatml_tokens": 6162
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 10,
+          "chatml_tokens": 8979,
+          "assistant_chatml_tokens": 6454
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 10,
+          "chatml_tokens": 8966,
+          "assistant_chatml_tokens": 6277
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 10,
+          "chatml_tokens": 8947,
+          "assistant_chatml_tokens": 6176
+        },
+        {
+          "sample_id": "1c057c6c7b30f221bef5",
+          "task": "esai",
+          "turns": 11,
+          "chatml_tokens": 8922,
+          "assistant_chatml_tokens": 6404
+        }
+      ],
+      "elapsed_seconds": 13.84
+    },
+    "test_conversations.jsonl.gz": {
+      "path": "/home/berdangry/Documents/sintesis_dataset_sft/ub-sr-05-b300-sft/data/prepared/test_conversations.jsonl.gz",
+      "totals": {
+        "records": 2110,
+        "skipped_duplicates": 0,
+        "messages": 25744,
+        "assistant_turns": 11817,
+        "chatml_tokens": 9523525,
+        "assistant_chatml_tokens": 5903676,
+        "prompt_context_tokens": 3619849,
+        "raw_content_tokens": 9386365,
+        "raw_assistant_content_tokens": 5883419,
+        "characters_raw_content": 37947818
+      },
+      "chatml_length_distribution": {
+        "count": 2110,
+        "min": 1029,
+        "mean": 4513.52,
+        "p50": 4224.5,
+        "p90": 7004.2,
+        "p95": 7313.6,
+        "p99": 7860.3,
+        "max": 8411,
+        "exceeding_max_length": {
+          "4096": 1105,
+          "6144": 550,
+          "8192": 5,
+          "10240": 0,
+          "12288": 0,
+          "16384": 0,
+          "32768": 0
+        }
+      },
+      "by_task": {
+        "esai": {
+          "records": 467,
+          "assistant_turns": 3020,
+          "chatml_tokens": 2734546,
+          "assistant_chatml_tokens": 1834507,
+          "raw_content_tokens": 2700143,
+          "max_chatml_tokens": 7582,
+          "mean_chatml_tokens": 5855.56
+        },
+        "flashcard": {
+          "records": 57,
+          "assistant_turns": 57,
+          "chatml_tokens": 67519,
+          "assistant_chatml_tokens": 13490,
+          "raw_content_tokens": 66436,
+          "max_chatml_tokens": 1331,
+          "mean_chatml_tokens": 1184.54
+        },
+        "judging": {
+          "records": 337,
+          "assistant_turns": 2094,
+          "chatml_tokens": 1135587,
+          "assistant_chatml_tokens": 588698,
+          "raw_content_tokens": 1111614,
+          "max_chatml_tokens": 5311,
+          "mean_chatml_tokens": 3369.69
+        },
+        "matching": {
+          "records": 181,
+          "assistant_turns": 1017,
+          "chatml_tokens": 750188,
+          "assistant_chatml_tokens": 389355,
+          "raw_content_tokens": 738389,
+          "max_chatml_tokens": 6052,
+          "mean_chatml_tokens": 4144.69
+        },
+        "materi": {
+          "records": 387,
+          "assistant_turns": 2112,
+          "chatml_tokens": 1136852,
+          "assistant_chatml_tokens": 664739,
+          "raw_content_tokens": 1112249,
+          "max_chatml_tokens": 4064,
+          "mean_chatml_tokens": 2937.6
+        },
+        "mindmap": {
+          "records": 57,
+          "assistant_turns": 57,
+          "chatml_tokens": 112513,
+          "assistant_chatml_tokens": 56284,
+          "raw_content_tokens": 111430,
+          "max_chatml_tokens": 2278,
+          "mean_chatml_tokens": 1973.91
+        },
+        "pilgan": {
+          "records": 397,
+          "assistant_turns": 2411,
+          "chatml_tokens": 2657033,
+          "assistant_chatml_tokens": 1806052,
+          "raw_content_tokens": 2629350,
+          "max_chatml_tokens": 8411,
+          "mean_chatml_tokens": 6692.78
+        },
+        "pretest": {
+          "records": 57,
+          "assistant_turns": 57,
+          "chatml_tokens": 230246,
+          "assistant_chatml_tokens": 150947,
+          "raw_content_tokens": 229163,
+          "max_chatml_tokens": 4451,
+          "mean_chatml_tokens": 4039.4
+        },
+        "true_false": {
+          "records": 170,
+          "assistant_turns": 992,
+          "chatml_tokens": 699041,
+          "assistant_chatml_tokens": 399604,
+          "raw_content_tokens": 687591,
+          "max_chatml_tokens": 5920,
+          "mean_chatml_tokens": 4112.01
+        }
+      },
+      "top_longest_records": [
+        {
+          "sample_id": "af5c5163e91e119c6d7a",
+          "task": "pilgan",
+          "turns": 8,
+          "chatml_tokens": 8411,
+          "assistant_chatml_tokens": 5986
+        },
+        {
+          "sample_id": "10dc2c058618544352cb",
+          "task": "pilgan",
+          "turns": 10,
+          "chatml_tokens": 8348,
+          "assistant_chatml_tokens": 6015
+        },
+        {
+          "sample_id": "af5c5163e91e119c6d7a",
+          "task": "pilgan",
+          "turns": 10,
+          "chatml_tokens": 8327,
+          "assistant_chatml_tokens": 5824
+        },
+        {
+          "sample_id": "10dc2c058618544352cb",
+          "task": "pilgan",
+          "turns": 9,
+          "chatml_tokens": 8282,
+          "assistant_chatml_tokens": 5934
+        },
+        {
+          "sample_id": "10dc2c058618544352cb",
+          "task": "pilgan",
+          "turns": 9,
+          "chatml_tokens": 8281,
+          "assistant_chatml_tokens": 5997
+        },
+        {
+          "sample_id": "69982aaf3d7debcb15a1",
+          "task": "pilgan",
+          "turns": 11,
+          "chatml_tokens": 8109,
+          "assistant_chatml_tokens": 5611
+        },
+        {
+          "sample_id": "af5c5163e91e119c6d7a",
+          "task": "pilgan",
+          "turns": 8,
+          "chatml_tokens": 8081,
+          "assistant_chatml_tokens": 5730
+        },
+        {
+          "sample_id": "af5c5163e91e119c6d7a",
+          "task": "pilgan",
+          "turns": 7,
+          "chatml_tokens": 8049,
+          "assistant_chatml_tokens": 5731
+        },
+        {
+          "sample_id": "af5c5163e91e119c6d7a",
+          "task": "pilgan",
+          "turns": 7,
+          "chatml_tokens": 8038,
+          "assistant_chatml_tokens": 5736
+        },
+        {
+          "sample_id": "8549b855b5dc57d9297a",
+          "task": "pilgan",
+          "turns": 6,
+          "chatml_tokens": 8032,
+          "assistant_chatml_tokens": 5754
+        }
+      ],
+      "elapsed_seconds": 14.17
+    }
+  },
+  "combined_totals": {
+    "records": 68293,
+    "skipped_duplicates": 0,
+    "messages": 723711,
+    "assistant_turns": 327709,
+    "chatml_tokens": 298184892,
+    "assistant_chatml_tokens": 184090054,
+    "prompt_context_tokens": 114094838,
+    "raw_content_tokens": 294293166,
+    "raw_assistant_content_tokens": 183489174,
+    "characters_raw_content": 1168359770,
+    "max_chatml_tokens": 11838
+  }
+}
