@@ -16,9 +16,17 @@ REQUIRED_CHECKPOINT_FILES = (
     "adapter_config.json",
     "optimizer.pt",
     "scheduler.pt",
-    "rng_state.pth",
     "training_args.bin",
 )
+
+
+def has_required_checkpoint_files(files: set[str]) -> bool:
+    """Verify all mandatory single- or multi-GPU checkpoint files are present."""
+    if not all(req in files for req in REQUIRED_CHECKPOINT_FILES):
+        return False
+    return "rng_state.pth" in files or any(
+        name.startswith("rng_state_") and name.endswith(".pth") for name in files
+    )
 
 
 def is_rclone_available() -> bool:
@@ -93,7 +101,7 @@ def rclone_list_checkpoints(
     return {
         step: files
         for step, files in sorted(by_step.items())
-        if all(req in files for req in REQUIRED_CHECKPOINT_FILES)
+        if has_required_checkpoint_files(files)
     }
 
 
@@ -122,7 +130,7 @@ def rclone_sync_checkpoint(
     best_step: int | None = None,
     best_metric: float | None = None,
     keep_limit: int = 5,
-    timeout_seconds: int = 300,
+    timeout_seconds: int = 600,
     bwlimit: str | None = None,
 ) -> str:
     """Copy a local verified checkpoint to rclone remote, verify files, update MANIFEST, and prune."""
@@ -202,9 +210,12 @@ def rclone_download_checkpoint(
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip().splitlines()
             raise RuntimeError(err[-1] if err else f"rclone download exit={proc.returncode}")
-        for req in REQUIRED_CHECKPOINT_FILES:
-            if not (tmp_dir / req).is_file() or (tmp_dir / req).stat().st_size <= 0:
-                raise RuntimeError(f"File wajib {req} hilang dari download rclone {remote_ckpt}")
+        present = {
+            p.name for p in tmp_dir.iterdir()
+            if p.is_file() and p.stat().st_size > 0
+        }
+        if not has_required_checkpoint_files(present):
+            raise RuntimeError(f"File checkpoint wajib hilang dari download rclone {remote_ckpt}")
         if target.exists():
             shutil.rmtree(target)
         os.rename(tmp_dir, target)
