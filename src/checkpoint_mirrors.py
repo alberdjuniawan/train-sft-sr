@@ -16,6 +16,7 @@ from pathlib import Path
 try:
     from .rclone_sync import (
         REQUIRED_CHECKPOINT_FILES,
+        has_required_checkpoint_files,
         is_rclone_available,
         rclone_download_checkpoint,
         rclone_list_checkpoints,
@@ -25,6 +26,7 @@ try:
 except ImportError:
     from rclone_sync import (
         REQUIRED_CHECKPOINT_FILES,
+        has_required_checkpoint_files,
         is_rclone_available,
         rclone_download_checkpoint,
         rclone_list_checkpoints,
@@ -56,13 +58,15 @@ def is_complete_checkpoint(ckpt_dir: Path) -> bool:
     expected_step = parse_checkpoint_step(ckpt_dir.name)
     if expected_step is None:
         return False
-    for filename in REQUIRED_CHECKPOINT_FILES:
-        file_path = ckpt_dir / filename
-        try:
-            if not file_path.is_file() or file_path.stat().st_size <= 0:
-                return False
-        except OSError:
-            return False
+    non_empty_files: set[str] = set()
+    try:
+        for file_path in ckpt_dir.iterdir():
+            if file_path.is_file() and file_path.stat().st_size > 0:
+                non_empty_files.add(file_path.name)
+    except OSError:
+        return False
+    if not has_required_checkpoint_files(non_empty_files):
+        return False
     state = read_trainer_state(ckpt_dir)
     return bool(state and state.get("global_step") == expected_step)
 
@@ -253,7 +257,7 @@ def _hf_list_steps(api, repo_id: str, prefix: str) -> dict[int, set[str]]:
     return {
         step: files
         for step, files in sorted(by_step.items())
-        if all(req in files for req in REQUIRED_CHECKPOINT_FILES)
+        if has_required_checkpoint_files(files)
     }
 
 
@@ -623,6 +627,8 @@ def make_mirror_callback(
 
     class MultiMirrorCheckpointCallback(TrainerCallback):
         def on_save(self, args, state, control, **kwargs):
+            if not getattr(state, "is_world_process_zero", True):
+                return
             step = int(state.global_step)
             ckpt_root = Path(args.output_dir)
             ckpt_dir = ckpt_root / f"checkpoint-{step}"
