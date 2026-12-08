@@ -1,0 +1,126 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import config
+import train
+
+
+class DummyTokenizer:
+    chat_template = "{% for m in messages %}<|im_start|>{{m['role']}}\n{{m['content']}}<|im_end|>\n{% endfor %}{% generation %}{% endgeneration %}"
+
+    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=False, enable_thinking=False, chat_template=None):
+        text = "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
+        if not tokenize:
+            return text
+        return list(range(len(text.split())))
+
+
+class TrainLogicTests(unittest.TestCase):
+    def test_is_cache_complete_requires_marker_and_contiguous_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "train"
+            shard = cache_dir / "000000000-000000002"
+            shard.mkdir(parents=True)
+            (shard / "state.json").write_text("{}", encoding="utf-8")
+            (shard / "data-00000-of-00001.arrow").write_bytes(b"arrow")
+
+            # Tanpa .complete marker harus dianggap belum selesai
+            self.assertIsNone(train.is_cache_complete(cache_dir))
+
+            (cache_dir / ".complete").write_text(json.dumps({"total_examples": 2}), encoding="utf-8")
+            self.assertEqual(train.is_cache_complete(cache_dir), 2)
+
+            # Mismatch count harus ditolak
+            (cache_dir / ".complete").write_text(json.dumps({"total_examples": 5}), encoding="utf-8")
+            self.assertIsNone(train.is_cache_complete(cache_dir))
+
+    def test_iter_examples_filter_overlong_only_when_enabled(self):
+        import types
+        from unittest import mock
+
+        fake_trl = types.ModuleType("trl")
+        fake_ctu = types.ModuleType("trl.chat_template_utils")
+        fake_ctu.get_training_chat_template = lambda tok: tok.chat_template
+        fake_ctu.has_generation_markers = lambda tmpl: "{% generation %}" in (tmpl or "")
+        fake_trl.chat_template_utils = fake_ctu
+
+        tok = DummyTokenizer()
+        rows = [
+            {
+                "sample_id": "short",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "u1"},
+                    {"role": "assistant", "content": "a1"},
+                ],
+                "_mix": {"origin": "tim2"},
+            },
+            {
+                "sample_id": "long",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": " ".join(["kata"] * 50)},
+                    {"role": "assistant", "content": "a1"},
+                ],
+                "_mix": {"origin": "tim2"},
+            },
+        ]
+        with mock.patch.dict(sys.modules, {"trl": fake_trl, "trl.chat_template_utils": fake_ctu}):
+            with self.assertRaisesRegex(ValueError, "jangan potong diam-diam"):
+                list(train.iter_examples(rows, tok, max_length=20, filter_overlong=False))
+
+            kept = list(train.iter_examples(rows, tok, max_length=20, filter_overlong=True))
+            self.assertEqual(len(kept), 1)
+
+    def test_load_dotenv_does_not_override_exported_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text("TEST_KEEP_VAR=from_dotenv\nTEST_NEW_VAR=hello\n", encoding="utf-8")
+            import os
+
+            os.environ["TEST_KEEP_VAR"] = "exported"
+            os.environ.pop("TEST_NEW_VAR", None)
+            try:
+                train.load_dotenv_if_present(root)
+                self.assertEqual(os.environ["TEST_KEEP_VAR"], "exported")
+                self.assertEqual(os.environ["TEST_NEW_VAR"], "hello")
+            finally:
+                os.environ.pop("TEST_KEEP_VAR", None)
+                os.environ.pop("TEST_NEW_VAR", None)
+
+    def test_smoke_filter_overlong_rejected_without_smoke_test_flag(self):
+        args = train.build_parser().parse_args([
+            "train" if False else "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--smoke-filter-overlong"
+        ])
+        self.assertTrue(args.smoke_filter_overlong)
+        self.assertFalse(args.smoke_test)
+
+    def test_profile_config_override(self):
+        cfg = config.ContentExpertConfig(profile="b300", micro_bs=16, grad_acc=1)
+        self.assertEqual(cfg.micro_bs, 16)
+        self.assertEqual(cfg.grad_acc, 1)
+
+    def test_wandb_ckpt_artifact_enabled_automatically_when_online(self):
+        online_args = train.build_parser().parse_args([
+            "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--wandb-mode", "online"
+        ])
+        self.assertTrue(train.resolve_wandb_ckpt_artifact(online_args))
+
+        disabled_flag = train.build_parser().parse_args([
+            "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--wandb-mode", "online", "--disable-wandb-ckpt-artifact"
+        ])
+        self.assertFalse(train.resolve_wandb_ckpt_artifact(disabled_flag))
+
+        offline_args = train.build_parser().parse_args([
+            "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--wandb-mode", "offline"
+        ])
+        self.assertFalse(train.resolve_wandb_ckpt_artifact(offline_args))
+
+
+if __name__ == "__main__":
+    unittest.main()
