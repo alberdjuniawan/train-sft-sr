@@ -15,7 +15,10 @@ class RcloneSyncTests(unittest.TestCase):
     def test_list_checkpoints_filters_incomplete_and_zero_size(self):
         payload = [
             {"Path": f"checkpoint-100/{name}", "Size": 10, "IsDir": False}
-            for name in rclone_sync.REQUIRED_CHECKPOINT_FILES
+            for name in (*rclone_sync.REQUIRED_CHECKPOINT_FILES, "rng_state.pth")
+        ] + [
+            {"Path": f"checkpoint-150/{name}", "Size": 10, "IsDir": False}
+            for name in (*rclone_sync.REQUIRED_CHECKPOINT_FILES, "rng_state_0.pth")
         ] + [
             {"Path": "checkpoint-200/trainer_state.json", "Size": 10, "IsDir": False},
             {"Path": "checkpoint-300/trainer_state.json", "Size": 0, "IsDir": False},
@@ -23,7 +26,7 @@ class RcloneSyncTests(unittest.TestCase):
         completed = subprocess.CompletedProcess(["rclone"], 0, stdout=json.dumps(payload), stderr="")
         with mock.patch.object(rclone_sync, "_run_rclone", return_value=completed):
             found = rclone_sync.rclone_list_checkpoints("gdrive:AITF_B300_SFT", "run1")
-        self.assertEqual(list(found.keys()), [100])
+        self.assertEqual(list(found.keys()), [100, 150])
 
     def test_restore_wandb_run_id_uses_copyto(self):
         with tempfile.TemporaryDirectory() as tmp:
