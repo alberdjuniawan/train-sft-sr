@@ -35,13 +35,18 @@ SKIP_PRETOKENIZE="${SKIP_PRETOKENIZE:-0}"
 
 IS_FG=0
 EXTRA_ARGS=()
-for arg in "$@"; do
-  if [[ "$arg" == "--fg" ]]; then
-    IS_FG=1
-  else
-    EXTRA_ARGS+=("$arg")
-  fi
+while (( $# > 0 )); do
+  case "$1" in
+    --fg) IS_FG=1; shift ;;
+    --run-name) RUN_NAME="${2:?--run-name butuh nilai}"; shift 2 ;;
+    --profile) PROFILE="${2:?--profile butuh nilai}"; shift 2 ;;
+    --prepared-dir) PREPARED_DIR="${2:?--prepared-dir butuh nilai}"; shift 2 ;;
+    --output-dir) OUTPUT_DIR="${2:?--output-dir butuh nilai}"; shift 2 ;;
+    --rclone-dest) RCLONE_REMOTE_DEST="${2:?--rclone-dest butuh nilai}"; shift 2 ;;
+    *) EXTRA_ARGS+=("$1"); shift ;;
+  esac
 done
+RCLONE_REMOTE_DEST="${RCLONE_REMOTE_DEST%/}"
 
 mkdir -p "$REPO_ROOT/logs" "$OUTPUT_DIR"
 LOCK_FILE="$REPO_ROOT/logs/${RUN_NAME}.lock"
@@ -53,7 +58,13 @@ if (( IS_FG == 0 )); then
     echo "Run $RUN_NAME sudah berjalan (PID=$(cat "$PID_FILE")). Gunakan: tail -F $LOG_FILE"
     exit 1
   fi
-  nohup env _B300_BG=1 bash "$0" --fg ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} >> "$LOG_FILE" 2>&1 < /dev/null &
+  nohup env _B300_BG=1 \
+    RUN_NAME="$RUN_NAME" \
+    PROFILE="$PROFILE" \
+    PREPARED_DIR="$PREPARED_DIR" \
+    OUTPUT_DIR="$OUTPUT_DIR" \
+    RCLONE_REMOTE_DEST="$RCLONE_REMOTE_DEST" \
+    bash "$0" --fg ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} >> "$LOG_FILE" 2>&1 < /dev/null &
   echo "B300 training berjalan di background (PID=$!)"
   echo "Pantau log: tail -F $LOG_FILE"
   exit 0
@@ -103,7 +114,7 @@ RESUME_FLAG=""
 if [[ -d "$OUTPUT_DIR/$RUN_NAME/checkpoints" ]] && find "$OUTPUT_DIR/$RUN_NAME/checkpoints" -maxdepth 1 -name 'checkpoint-*' | grep -q .; then
   RESUME_FLAG="--resume"
 elif [[ -n "$RCLONE_REMOTE_DEST" ]] && command -v rclone >/dev/null 2>&1; then
-  if rclone lsd "$RCLONE_REMOTE_DEST/$RUN_NAME/checkpoints" 2>/dev/null | grep -q 'checkpoint-'; then
+  if rclone lsd "${RCLONE_REMOTE_DEST%/}/$RUN_NAME/checkpoints" 2>/dev/null | grep -q 'checkpoint-'; then
     RESUME_FLAG="--resume"
   fi
 fi
