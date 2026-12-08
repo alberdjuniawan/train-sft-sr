@@ -17,10 +17,10 @@ from checkpoint_mirrors import (
 )
 
 
-def make_fake_checkpoint(root: Path, step: int, best_ckpt: str | None = None) -> Path:
+def make_fake_checkpoint(root: Path, step: int, best_ckpt: str | None = None, rng_name: str = "rng_state.pth") -> Path:
     ckpt = root / f"checkpoint-{step}"
     ckpt.mkdir(parents=True, exist_ok=True)
-    for name in REQUIRED_CHECKPOINT_FILES:
+    for name in (*REQUIRED_CHECKPOINT_FILES, rng_name):
         if name == "trainer_state.json":
             (ckpt / name).write_text(
                 json.dumps(
@@ -93,6 +93,12 @@ class CheckpointMirrorsTests(unittest.TestCase):
 
             prune_local_checkpoints(local_root, best_step=800, keep_limit=5)
             self.assertEqual(sorted(list_complete_checkpoints(local_root)), [800, 1100])
+
+    def test_accepts_ddp_numbered_rng_state_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = make_fake_checkpoint(root, 200, rng_name="rng_state_0.pth")
+            self.assertTrue(is_complete_checkpoint(ckpt))
 
 
 if __name__ == "__main__":
