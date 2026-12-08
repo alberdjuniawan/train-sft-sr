@@ -1,0 +1,14 @@
+# Install PyTorch sesuai versi CUDA HPC (mis. CUDA 12.8/13.0 untuk Blackwell B300) terlebih dahulu,
+# lalu install paket di bawah ini ke environment terisolasi (.venv / conda).
+unsloth
+flash-linear-attention
+transformers==5.18.0
+trl==1.14.1
+peft==0.21.2
+datasets>=5.0.0,<6
+huggingface-hub>=1.0
+wandb
+bitsandbytes
+rouge-score==0.1.2
+sacrebleu==2.6.0
+bert-score
