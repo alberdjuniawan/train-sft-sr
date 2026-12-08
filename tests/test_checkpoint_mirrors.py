@@ -1,0 +1,99 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from checkpoint_mirrors import (
+    REQUIRED_CHECKPOINT_FILES,
+    copy_checkpoint_verified,
+    is_complete_checkpoint,
+    list_complete_checkpoints,
+    prune_local_checkpoints,
+    select_retained_steps,
+    stage_latest_checkpoint,
+)
+
+
+def make_fake_checkpoint(root: Path, step: int, best_ckpt: str | None = None) -> Path:
+    ckpt = root / f"checkpoint-{step}"
+    ckpt.mkdir(parents=True, exist_ok=True)
+    for name in REQUIRED_CHECKPOINT_FILES:
+        if name == "trainer_state.json":
+            (ckpt / name).write_text(
+                json.dumps(
+                    {
+                        "global_step": step,
+                        "best_global_step": step if best_ckpt is None else None,
+                        "best_model_checkpoint": best_ckpt or str(ckpt),
+                    }
+                ),
+                encoding="utf-8",
+            )
+        else:
+            (ckpt / name).write_bytes(f"data-{step}-{name}".encode("utf-8"))
+    return ckpt
+
+
+class CheckpointMirrorsTests(unittest.TestCase):
+    def test_select_retained_steps_keeps_best_plus_four_most_recent(self):
+        steps = [100, 200, 300, 400, 500, 600, 700, 800]
+        self.assertEqual(
+            select_retained_steps(steps, best_step=200, keep_limit=5),
+            [200, 500, 600, 700, 800],
+        )
+        self.assertEqual(
+            select_retained_steps(steps, best_step=700, keep_limit=5),
+            [400, 500, 600, 700, 800],
+        )
+
+    def test_incomplete_checkpoint_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = make_fake_checkpoint(root, 100)
+            self.assertTrue(is_complete_checkpoint(ckpt))
+            (ckpt / "optimizer.pt").unlink()
+            self.assertFalse(is_complete_checkpoint(ckpt))
+            self.assertEqual(list_complete_checkpoints(root), {})
+
+    def test_copy_verified_and_prune(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_root = Path(tmp) / "src"
+            dst_root = Path(tmp) / "dst"
+            for step in (100, 200, 300, 400, 500, 600):
+                ckpt = make_fake_checkpoint(src_root, step)
+                copy_checkpoint_verified(ckpt, dst_root, best_step=100, keep_limit=5)
+            self.assertEqual(sorted(list_complete_checkpoints(dst_root)), [100, 300, 400, 500, 600])
+
+    def test_stage_latest_picks_highest_across_mirrors_and_rewrites_best_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            local_root = base / "local"
+            drive_a = base / "drive_a"
+            drive_b = base / "drive_b"
+            make_fake_checkpoint(drive_a, 800)
+            make_fake_checkpoint(drive_b, 800)
+            make_fake_checkpoint(drive_b, 1100, best_ckpt=str(drive_b / "checkpoint-800"))
+
+            staged = stage_latest_checkpoint(
+                local_root=local_root,
+                drive_roots=[drive_a, drive_b],
+                hf_repos=[],
+                run_name="test-run",
+                wandb_info=None,
+                keep_limit=5,
+            )
+            self.assertIsNotNone(staged)
+            self.assertEqual(staged.name, "checkpoint-1100")
+            self.assertTrue(is_complete_checkpoint(local_root / "checkpoint-800"))
+            state = json.loads((staged / "trainer_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["best_model_checkpoint"], str(local_root / "checkpoint-800"))
+
+            prune_local_checkpoints(local_root, best_step=800, keep_limit=5)
+            self.assertEqual(sorted(list_complete_checkpoints(local_root)), [800, 1100])
+
+
+if __name__ == "__main__":
+    unittest.main()
