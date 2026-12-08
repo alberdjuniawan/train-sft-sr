@@ -1,4 +1,4 @@
-# UB-SR-05 SFT Training Pipeline — NVIDIA B300 & Multi-GPU
+# UB-SR-05 SFT Training Pipeline: NVIDIA B300 & Multi-GPU
 
 Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/final/all.jsonl`) dan **Tim 5** (`sft_final_tim5_emosiConv_clean.jsonl`), dirancang agar:
 - Optimal di **HPC NVIDIA B300** (`288 GB` HBM3e), sekaligus bisa di-**smoke test di GPU kecil** (`small_gpu`, otomatis fallback `FP16` bila GPU belum mendukung `BF16`).
@@ -190,7 +190,7 @@ bash scripts/run_smoke_small_gpu.sh
 
 ## 7. Tata Cara Lengkap Menjalankan di HPC
 
-### Langkah 1 — Transfer Kode & Dataset `data/prepared/` ke HPC
+### Langkah 1: Transfer Kode & Dataset `data/prepared/` ke HPC
 - **Opsi 1 (`rsync` langsung dari laptop, paling cepat untuk 431 MB `data/prepared/`):**
   ```bash
   rsync -avP --exclude='.git' --exclude='outputs' --exclude='logs' \
@@ -207,7 +207,7 @@ bash scripts/run_smoke_small_gpu.sh
   python3 src/hf_data_sync.py download --repo <org_atau_user>/<repo_prepared> --output-dir data/prepared
   ```
 
-### Langkah 2 — Setup `.venv`, Kernel Jupyter, & `.env`
+### Langkah 2: Setup `.venv`, Kernel Jupyter, & `.env`
 ```bash
 cd train-sft-sr
 cp .env.example .env
@@ -220,7 +220,7 @@ bash scripts/create_venv_hpc.sh
 #   --no-kernel    : hanya buat .venv tanpa daftarkan kernel Jupyter
 ```
 
-### Langkah 3 — Setup `rclone` Google Drive di HPC (Headless)
+### Langkah 3: Setup `rclone` Google Drive di HPC (Headless)
 1. Jika `rclone` belum ada di HPC (tanpa `sudo`):
    ```bash
    mkdir -p ~/.local/bin
@@ -236,13 +236,13 @@ bash scripts/create_venv_hpc.sh
    # Lalu di .env isi: RCLONE_REMOTE_DEST=gdrive:AITF_B300_SFT
    ```
 
-### Langkah 4 — Preflight & Smoke Test
+### Langkah 4: Preflight & Smoke Test
 ```bash
 bash scripts/setup_env.sh
 bash scripts/run_smoke_small_gpu.sh
 ```
 
-### Langkah 5 — Full Training & Resume di B300
+### Langkah 5: Full Training & Resume di B300
 ```bash
 # Mode background (nohup + flock lock):
 bash scripts/run_b300.sh
@@ -254,7 +254,7 @@ bash scripts/run_b300.sh --fg
 - Untuk cek status sync manual via `rclone`: `bash scripts/sync_rclone.sh status` (atau `push` / `pull`).
 - Untuk menonaktifkan upload checkpoint ke W&B Artifacts: set `ENABLE_WANDB_CKPT_ARTIFACT=0` di `.env` atau tambah `--disable-wandb-ckpt-artifact`.
 
-### Langkah 6 — Evaluasi Held-Out Test & Merge 16-bit
+### Langkah 6: Evaluasi Held-Out Test & Merge 16-bit
 ```bash
 .venv/bin/python src/run_hpc.py evaluate \
   --prepared-dir data/prepared \
