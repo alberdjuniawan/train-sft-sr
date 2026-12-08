@@ -179,7 +179,7 @@ def _build_fake_ml_modules(real_tokenizer, ckpt_steps=(5, 10), best_step=5):
                     self.state.best_global_step = step
                     self.state.best_metric = 1.1 / step
                     self.state.best_model_checkpoint = str(Path(self.args.output_dir) / f"checkpoint-{best_step}")
-                for fname in checkpoint_mirrors.REQUIRED_CHECKPOINT_FILES:
+                for fname in (*checkpoint_mirrors.REQUIRED_CHECKPOINT_FILES, "rng_state.pth"):
                     if fname == "trainer_state.json":
                         (ckpt_dir / fname).write_text(
                             json.dumps({
