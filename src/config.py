@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import netrc
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlparse
 
 
 HARDWARE_PROFILES: dict[str, dict] = {
@@ -75,7 +78,7 @@ class ContentExpertConfig:
     wandb_base_url: str = "https://api.forge.coreweave.com"
     wandb_project: str = "aitf-sr5-sft"
     smoke_wandb_project: str = "aitf-sr5-sft-smoke"
-    wandb_entity: str = "nevadakenzie-brawijaya-university"
+    wandb_entity: str | None = "nevadakenzie-brawijaya-university"
     wandb_mode: str = "online"
     enable_wandb_ckpt_artifact: bool = True
     base_work_dir: str = "./outputs/runs"
@@ -158,6 +161,104 @@ class ContentExpertConfig:
         )
         for path in (self.work_dir, self.ckpt_dir, adapter_dir):
             os.makedirs(path, exist_ok=True)
+
+
+def resolve_hf_token(token: str | None = None) -> str | None:
+    """Resolve HF token from explicit arg, env var, or cached `hf auth login` token."""
+    direct = (token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    if direct:
+        return direct
+    try:
+        from huggingface_hub import get_token
+
+        cached = (get_token() or "").strip()
+        if cached:
+            return cached
+    except Exception:
+        pass
+    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")).expanduser()
+    token_file = Path(os.environ.get("HF_TOKEN_PATH", hf_home / "token")).expanduser()
+    if token_file.is_file():
+        saved = token_file.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    return None
+
+
+def _netrc_wandb_hosts() -> dict[str, str]:
+    """Return {host: token} entries from netrc without raising on missing/invalid files."""
+    netrc_path = Path(os.environ.get("NETRC", Path.home() / ".netrc")).expanduser()
+    if not netrc_path.is_file():
+        return {}
+    try:
+        parsed = netrc.netrc(str(netrc_path))
+        return {host: auth[2] for host, auth in parsed.hosts.items() if auth and auth[2]}
+    except Exception:
+        return {}
+
+
+def has_wandb_auth(base_url: str | None = None) -> bool:
+    """Return True if W&B credentials exist via WANDB_API_KEY or CLI login (`wandb login`)."""
+    if os.environ.get("WANDB_API_KEY", "").strip():
+        return True
+    hosts = _netrc_wandb_hosts()
+    if not hosts:
+        return False
+    target_url = (base_url or os.environ.get("WANDB_BASE_URL") or "").strip()
+    if target_url:
+        host = urlparse(target_url).hostname or target_url
+        if host in hosts:
+            return True
+    return any(host == "api.wandb.ai" or "wandb" in host or "coreweave" in host for host in hosts)
+
+
+def configure_wandb_env(
+    cfg: ContentExpertConfig,
+    cli_project: str | None = None,
+    cli_entity: str | None = None,
+) -> tuple[str | None, str, str]:
+    """Configure fixed online W&B settings supporting both env vars and existing `wandb login`."""
+    env_project = os.environ.get("WANDB_PROJECT", "").strip()
+    if cli_project:
+        project = cli_project
+    elif env_project and not (cfg.smoke_test and env_project == "aitf-sr5-sft"):
+        project = env_project
+    else:
+        project = cfg.wandb_project
+
+    hosts = _netrc_wandb_hosts()
+    cfg_host = urlparse(cfg.wandb_base_url).hostname or "api.forge.coreweave.com"
+    explicit_base_url = os.environ.get("WANDB_BASE_URL", "").strip()
+    has_env_key = bool(os.environ.get("WANDB_API_KEY", "").strip())
+    env_entity = os.environ.get("WANDB_ENTITY", "").strip()
+
+    if explicit_base_url:
+        base_url = explicit_base_url
+        entity = cli_entity or env_entity or cfg.wandb_entity
+    elif has_env_key or cfg_host in hosts:
+        base_url = cfg.wandb_base_url
+        entity = cli_entity or env_entity or cfg.wandb_entity
+    elif "api.wandb.ai" in hosts:
+        # User ran standard `wandb login` (api.wandb.ai): use their logged-in account cleanly.
+        base_url = "https://api.wandb.ai"
+        entity = cli_entity or env_entity or None
+    else:
+        base_url = cfg.wandb_base_url
+        entity = cli_entity or env_entity or cfg.wandb_entity
+
+    cfg.wandb_base_url = base_url
+    cfg.wandb_project = project
+    cfg.wandb_entity = entity
+
+    os.environ["WANDB_BASE_URL"] = base_url
+    os.environ["WANDB_PROJECT"] = project
+    os.environ["WANDB_MODE"] = cfg.wandb_mode
+    if entity:
+        os.environ["WANDB_ENTITY"] = entity
+    else:
+        os.environ.pop("WANDB_ENTITY", None)
+
+    return entity, project, base_url
 
 
 def setup_cuda_and_precision(max_vram_gb: float = 1000.0) -> bool:
