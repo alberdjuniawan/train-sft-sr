@@ -394,8 +394,12 @@ def main() -> None:
     cfg = ContentExpertConfig(profile=args.profile, smoke_test=args.smoke_test)
     if args.wandb_project:
         cfg.wandb_project = args.wandb_project
+    elif os.environ.get("WANDB_PROJECT"):
+        cfg.wandb_project = os.environ["WANDB_PROJECT"]
     if args.wandb_entity:
         cfg.wandb_entity = args.wandb_entity
+    elif os.environ.get("WANDB_ENTITY"):
+        cfg.wandb_entity = os.environ["WANDB_ENTITY"]
     os.environ["WANDB_ENTITY"] = cfg.wandb_entity
     os.environ["WANDB_PROJECT"] = cfg.wandb_project
 
