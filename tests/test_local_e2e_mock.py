@@ -389,10 +389,24 @@ class LocalE2EMockSmokeTests(unittest.TestCase):
             with (
                 mock.patch.dict(sys.modules, modules),
                 mock.patch.object(importlib.metadata, "version", side_effect=fake_version),
+                mock.patch.object(train, "load_dotenv_if_present", lambda *a, **k: None),
                 mock.patch.object(train, "load_model_and_tokenizer", return_value=("mock-model", real_tok)),
                 mock.patch.object(shutil, "which", side_effect=fake_which),
                 mock.patch.object(rclone_sync, "_run_rclone", side_effect=fake_rclone_runner),
-                mock.patch.dict(os.environ, {"WANDB_API_KEY": "mock-key"}, clear=False),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "WANDB_API_KEY": "mock-key",
+                        "WANDB_BASE_URL": "",
+                        "WANDB_ENTITY": "",
+                        "WANDB_PROJECT": "",
+                        "HF_MIRROR_REPOS": "",
+                        "HF_TOKEN": "",
+                        "HUGGING_FACE_HUB_TOKEN": "",
+                        "RCLONE_REMOTE_DEST": "",
+                    },
+                    clear=False,
+                ),
             ):
                 # 1. Pretokenize-only
                 with mock.patch.object(
