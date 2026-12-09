@@ -232,6 +232,14 @@ class TrainLogicTests(unittest.TestCase):
             self.assertEqual(table.data[0][0], "s1")
             self.assertEqual(table.data[0][5], "pred")
 
+    def test_resolve_hf_mirror_repos_falls_back_to_env(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"HF_MIRROR_REPOS": "org/repo-a  org/repo-b"}, clear=False):
+            self.assertEqual(train.resolve_hf_mirror_repos([]), ["org/repo-a", "org/repo-b"])
+            self.assertEqual(train.resolve_hf_mirror_repos(["cli/repo"]), ["cli/repo"])
+
 
 if __name__ == "__main__":
     unittest.main()
