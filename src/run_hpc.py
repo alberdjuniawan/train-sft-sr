@@ -380,15 +380,22 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
 
 def cmd_merge(args: argparse.Namespace) -> None:
+    if not args.upload_only and not args.adapter:
+        raise ValueError("--adapter wajib diisi kecuali memakai --upload-only")
     command = [
         sys.executable,
         "-u",
         str(SRC_DIR / "merge_and_push.py"),
-        "--adapter", str(args.adapter.expanduser().resolve()),
         "--output-dir", str(args.output_dir.expanduser().resolve()),
         "--profile", args.profile,
         "--run-name", args.run_name,
     ]
+    if args.adapter:
+        command.extend(("--adapter", str(args.adapter.expanduser().resolve())))
+    if args.public:
+        command.append("--public")
+    if args.upload_only:
+        command.append("--upload-only")
     if args.push_repo:
         command.extend(("--push-repo", args.push_repo))
     if args.rclone_dest:
@@ -509,11 +516,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_evaluate)
 
     p = commands.add_parser("merge", help="Merge LoRA adapter ke model 16-bit & push opsional")
-    p.add_argument("--adapter", type=Path, required=True)
+    p.add_argument("--adapter", type=Path, default=None)
     p.add_argument("--output-dir", type=Path, default=REPO_ROOT / "outputs/merged_16bit")
     p.add_argument("--profile", choices=tuple(HARDWARE_PROFILES), default="b300")
     p.add_argument("--run-name", default="sft-mixed-tim2-tim5-b300")
     p.add_argument("--push-repo", default=None)
+    p.add_argument("--public", action="store_true")
+    p.add_argument("--upload-only", action="store_true")
     p.add_argument("--rclone-dest", default=None)
     p.set_defaults(func=cmd_merge)
 
