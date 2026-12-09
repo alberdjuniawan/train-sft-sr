@@ -19,7 +19,13 @@ try:
         stage_latest_checkpoint,
         sync_file_with_timeout,
     )
-    from .config import ContentExpertConfig, HARDWARE_PROFILES, setup_cuda_and_precision
+    from .config import (
+        ContentExpertConfig,
+        HARDWARE_PROFILES,
+        configure_wandb_env,
+        resolve_hf_token,
+        setup_cuda_and_precision,
+    )
     from .data_pipeline import balanced_by_task, read_jsonl, sha256_file
     from .model_setup import load_model_and_tokenizer
     from .rclone_sync import (
@@ -33,7 +39,13 @@ except ImportError:
         stage_latest_checkpoint,
         sync_file_with_timeout,
     )
-    from config import ContentExpertConfig, HARDWARE_PROFILES, setup_cuda_and_precision
+    from config import (
+        ContentExpertConfig,
+        HARDWARE_PROFILES,
+        configure_wandb_env,
+        resolve_hf_token,
+        setup_cuda_and_precision,
+    )
     from data_pipeline import balanced_by_task, read_jsonl, sha256_file
     from model_setup import load_model_and_tokenizer
     from rclone_sync import (
@@ -366,19 +378,7 @@ def main() -> None:
         raise ValueError("--smoke-filter-overlong hanya boleh dipakai bersama --smoke-test")
 
     cfg = ContentExpertConfig(profile=args.profile, smoke_test=args.smoke_test)
-    if args.wandb_project:
-        cfg.wandb_project = args.wandb_project
-    elif (env_project := os.environ.get("WANDB_PROJECT")):
-        if not (args.smoke_test and env_project == "aitf-sr5-sft"):
-            cfg.wandb_project = env_project
-    if args.wandb_entity:
-        cfg.wandb_entity = args.wandb_entity
-    elif os.environ.get("WANDB_ENTITY"):
-        cfg.wandb_entity = os.environ["WANDB_ENTITY"]
-    os.environ.setdefault("WANDB_BASE_URL", cfg.wandb_base_url)
-    os.environ["WANDB_ENTITY"] = cfg.wandb_entity
-    os.environ["WANDB_PROJECT"] = cfg.wandb_project
-    os.environ["WANDB_MODE"] = cfg.wandb_mode
+    configure_wandb_env(cfg, cli_project=args.wandb_project, cli_entity=args.wandb_entity)
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
     # Unsloth must load before transformers, trl, and peft.
@@ -697,6 +697,9 @@ def main() -> None:
             "neftune_noise_alpha": cfg.neftune_noise_alpha,
         },
     )
+    resolved_entity = getattr(getattr(wandb, "run", None), "entity", None) or cfg.wandb_entity
+    if resolved_entity:
+        os.environ["WANDB_ENTITY"] = resolved_entity
 
     enable_wandb_ckpt = cfg.enable_wandb_ckpt_artifact
     log_file = Path(args.log_file).expanduser().resolve() if args.log_file else None
@@ -723,8 +726,8 @@ def main() -> None:
             hf_repos=args.hf_mirror_repos,
             rclone_dest=rclone_dest,
             run_name=cfg.run_name,
-            wandb_info=(cfg.wandb_entity, cfg.wandb_project, run_id)
-            if enable_wandb_ckpt
+            wandb_info=(resolved_entity, cfg.wandb_project, run_id)
+            if enable_wandb_ckpt and resolved_entity
             else None,
             keep_limit=cfg.save_total_limit,
         )
@@ -787,10 +790,11 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        if args.hf_mirror_repos and os.environ.get("HF_TOKEN"):
+        hf_token = resolve_hf_token()
+        if args.hf_mirror_repos and hf_token:
             from huggingface_hub import HfApi
 
-            api = HfApi(token=os.environ["HF_TOKEN"])
+            api = HfApi(token=hf_token)
             for repo_id in args.hf_mirror_repos:
                 try:
                     api.upload_folder(
