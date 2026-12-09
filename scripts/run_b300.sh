@@ -108,12 +108,25 @@ if [[ ! -f "$PREPARED_DIR/manifest.json" ]]; then
   fi
 fi
 
-# Auto-detect resume jika sudah ada state/checkpoint lokal atau di rclone remote
+# Auto-detect resume jika sudah ada state/checkpoint lokal, rclone remote, atau HF Mirror
 RESUME_FLAG=""
 if [[ -d "$OUTPUT_DIR/$RUN_NAME/checkpoints" ]] && find "$OUTPUT_DIR/$RUN_NAME/checkpoints" -maxdepth 1 -name 'checkpoint-*' | grep -q .; then
   RESUME_FLAG="--resume"
 elif [[ -n "$RCLONE_REMOTE_DEST" ]] && command -v rclone >/dev/null 2>&1; then
   if rclone lsd "${RCLONE_REMOTE_DEST%/}/$RUN_NAME/checkpoints" 2>/dev/null | grep -q 'checkpoint-'; then
+    RESUME_FLAG="--resume"
+  fi
+fi
+if [[ -z "$RESUME_FLAG" && -n "${HF_MIRROR_REPOS:-}" ]]; then
+  if "$PYTHON_BIN" - "$REPO_ROOT" "$RUN_NAME" "$HF_MIRROR_REPOS" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "src"))
+from checkpoint_mirrors import hf_has_checkpoints
+repos = [r.strip() for r in sys.argv[3].split() if r.strip()]
+raise SystemExit(0 if hf_has_checkpoints(repos, sys.argv[2]) else 1)
+PY
+  then
     RESUME_FLAG="--resume"
   fi
 fi
