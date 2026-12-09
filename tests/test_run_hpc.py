@@ -21,12 +21,26 @@ class HpcRunnerTests(unittest.TestCase):
         self.assertEqual(b300.optim, "adamw_torch_fused")
         self.assertTrue(b300.require_bf16)
         self.assertTrue(b300.require_fla)
+        self.assertEqual(b300.wandb_base_url, "https://api.forge.coreweave.com")
+        self.assertEqual(b300.wandb_entity, "nevadakenzie-brawijaya-university")
+        self.assertEqual(b300.wandb_project, "aitf-sr5-sft")
+        self.assertEqual(b300.wandb_mode, "online")
+        self.assertTrue(b300.enable_wandb_ckpt_artifact)
 
         small = config.ContentExpertConfig(profile="small_gpu", smoke_test=True)
         self.assertEqual(small.model_id, "Qwen/Qwen3.5-0.8B")
         self.assertEqual(small.max_steps, 10)
         self.assertFalse(small.require_bf16)
         self.assertFalse(small.require_fla)
+        self.assertEqual(small.wandb_project, "aitf-sr5-sft-smoke")
+        self.assertEqual(small.wandb_mode, "online")
+        self.assertTrue(small.enable_wandb_ckpt_artifact)
+
+        a100_smoke = config.ContentExpertConfig(profile="a100", smoke_test=True)
+        self.assertEqual(a100_smoke.model_id, "Qwen/Qwen3.5-0.8B")
+        self.assertEqual(a100_smoke.wandb_project, "aitf-sr5-sft-smoke")
+        self.assertEqual(a100_smoke.wandb_mode, "online")
+        self.assertTrue(a100_smoke.enable_wandb_ckpt_artifact)
 
     def test_default_ablation_rates_are_below_five_e_minus_five(self):
         args = run_hpc.build_parser().parse_args(["ablate"])
