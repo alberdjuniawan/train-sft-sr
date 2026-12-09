@@ -8,8 +8,10 @@ import os
 from pathlib import Path
 
 try:
+    from .config import resolve_hf_token
     from .data_pipeline import sha256_file
 except ImportError:
+    from config import resolve_hf_token
     from data_pipeline import sha256_file
 
 PREPARED_ARTIFACTS = (
@@ -32,7 +34,7 @@ def upload_prepared(
     """Upload compressed prepared splits and manifest to a Hugging Face dataset repo."""
     from huggingface_hub import HfApi
 
-    api = HfApi(token=token or os.environ.get("HF_TOKEN"))
+    api = HfApi(token=resolve_hf_token(token))
     api.create_repo(repo_id=repo_id, repo_type="dataset", private=private, exist_ok=True)
     if not (prepared_dir / "manifest.json").is_file():
         raise FileNotFoundError(f"manifest.json tidak ditemukan di {prepared_dir}")
@@ -68,7 +70,7 @@ def download_prepared(
         revision=revision,
         allow_patterns=[f"{prefix}/*" if prefix else "*"],
         local_dir=str(tmp_root),
-        token=token or os.environ.get("HF_TOKEN"),
+        token=resolve_hf_token(token),
     )
     src_dir = tmp_root / prefix if prefix else tmp_root
     manifest_path = src_dir / "manifest.json"
