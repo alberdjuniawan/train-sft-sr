@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 try:
+    from .config import has_wandb_auth, resolve_hf_token
     from .rclone_sync import (
         REQUIRED_CHECKPOINT_FILES,
         has_required_checkpoint_files,
@@ -24,6 +25,7 @@ try:
         rclone_sync_run_files,
     )
 except ImportError:
+    from config import has_wandb_auth, resolve_hf_token
     from rclone_sync import (
         REQUIRED_CHECKPOINT_FILES,
         has_required_checkpoint_files,
@@ -272,7 +274,7 @@ def upload_checkpoint_hf(
 ) -> str:
     from huggingface_hub import CommitOperationDelete, HfApi
 
-    api = HfApi(token=token or os.environ.get("HF_TOKEN"))
+    api = HfApi(token=resolve_hf_token(token))
     api.create_repo(repo_id=repo_id, repo_type="model", private=True, exist_ok=True)
 
     prefix = _hf_repo_prefix(run_name)
@@ -349,7 +351,7 @@ def download_checkpoint_hf(
             repo_type="model",
             allow_patterns=[f"{prefix}/*"],
             local_dir=str(tmp_dl),
-            token=token or os.environ.get("HF_TOKEN"),
+            token=resolve_hf_token(token),
         )
         extracted = tmp_dl / prefix
         if not is_complete_checkpoint(extracted):
@@ -396,8 +398,8 @@ def upload_checkpoint_wandb(
     logged.wait(timeout=timeout_seconds)
 
     api = wandb.Api()
-    entity = os.environ.get("WANDB_ENTITY", wandb.run.entity)
-    project = os.environ.get("WANDB_PROJECT", wandb.run.project)
+    entity = os.environ.get("WANDB_ENTITY") or wandb.run.entity
+    project = os.environ.get("WANDB_PROJECT") or wandb.run.project
     verified = api.artifact(f"{entity}/{project}/{art_name}:step-{step}")
     if getattr(verified, "state", None) != "COMMITTED":
         raise RuntimeError(f"W&B artifact state unexpected: {getattr(verified, 'state', None)}")
@@ -453,6 +455,26 @@ def _rewrite_staged_best_path(ckpt_dir: Path, local_root: Path) -> None:
         (ckpt_dir / "trainer_state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
+def _download_wandb_checkpoint(artifact: object, step: int, local_root: Path, tag: str) -> Path:
+    tmp_parent = local_root / f".wb-{tag}-{step}-{os.getpid()}"
+    ckpt_dir = tmp_parent / f"checkpoint-{step}"
+    target = local_root / f"checkpoint-{step}"
+    if tmp_parent.exists():
+        shutil.rmtree(tmp_parent, ignore_errors=True)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        artifact.download(root=str(ckpt_dir))
+        if not is_complete_checkpoint(ckpt_dir):
+            raise RuntimeError("W&B artifact checkpoint incomplete")
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.move(str(ckpt_dir), str(target))
+        return target
+    finally:
+        if tmp_parent.exists():
+            shutil.rmtree(tmp_parent, ignore_errors=True)
+
+
 def stage_latest_checkpoint(
     local_root: Path,
     drive_roots: list[Path] | None = None,
@@ -477,7 +499,7 @@ def stage_latest_checkpoint(
         for step in rclone_list_checkpoints(rclone_dest, run_name):
             candidates.append((step, f"rclone:{rclone_dest}", (rclone_dest, step)))
 
-    hf_token = os.environ.get("HF_TOKEN")
+    hf_token = resolve_hf_token()
     if hf_token and hf_repos and run_name:
         from huggingface_hub import HfApi
 
@@ -487,7 +509,7 @@ def stage_latest_checkpoint(
             for step in _hf_list_steps(api, repo_id, prefix):
                 candidates.append((step, f"hf:{repo_id}", (repo_id, step)))
 
-    if wandb_info and os.environ.get("WANDB_API_KEY"):
+    if wandb_info and has_wandb_auth():
         entity, project, run_id = wandb_info
         for step, art in _find_wandb_checkpoints(entity, project, run_id).items():
             candidates.append((step, f"wandb:{art.name}", art))
@@ -525,22 +547,9 @@ def stage_latest_checkpoint(
                 chosen_step = step
                 break
             if source_kind.startswith("wandb:"):
-                tmp_wb = local_root / f".wb-dl-{step}-{os.getpid()}"
-                if tmp_wb.exists():
-                    shutil.rmtree(tmp_wb, ignore_errors=True)
-                try:
-                    payload.download(root=str(tmp_wb))
-                    if not is_complete_checkpoint(tmp_wb):
-                        raise RuntimeError("W&B artifact checkpoint incomplete")
-                    if target.exists():
-                        shutil.rmtree(target)
-                    shutil.move(str(tmp_wb), str(target))
-                    staged = target
-                    chosen_step = step
-                    break
-                finally:
-                    if tmp_wb.exists():
-                        shutil.rmtree(tmp_wb, ignore_errors=True)
+                staged = _download_wandb_checkpoint(payload, step, local_root, tag="dl")
+                chosen_step = step
+                break
         except Exception as exc:
             print(f"[CKPT_STAGE_WARN] {source_kind} step={step}: {exc}", flush=True)
 
@@ -566,15 +575,8 @@ def stage_latest_checkpoint(
                     download_checkpoint_hf(repo_id, run_name, hf_step, local_root, token=hf_token)
                     break
                 if source_kind.startswith("wandb:"):
-                    tmp_wb = local_root / f".wb-best-{best_step}-{os.getpid()}"
-                    payload.download(root=str(tmp_wb))
-                    if is_complete_checkpoint(tmp_wb):
-                        dst_best = local_root / f"checkpoint-{best_step}"
-                        if dst_best.exists():
-                            shutil.rmtree(dst_best)
-                        shutil.move(str(tmp_wb), str(dst_best))
-                        break
-                    shutil.rmtree(tmp_wb, ignore_errors=True)
+                    _download_wandb_checkpoint(payload, best_step, local_root, tag="best")
+                    break
             except Exception:
                 continue
 
@@ -650,7 +652,7 @@ def make_mirror_callback(
 
             t0 = time.monotonic()
             remote_results: dict[str, tuple[bool, str]] = {}
-            hf_token = os.environ.get("HF_TOKEN")
+            hf_token = resolve_hf_token()
 
             workers = max(2, len(hf_repos) + len(drive_roots) + (1 if rclone_dest else 0))
             with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -686,7 +688,7 @@ def make_mirror_callback(
                 for idx, repo_id in enumerate(hf_repos, 1):
                     label = f"hf_{idx}"
                     if not hf_token:
-                        remote_results[label] = (False, f"SKIP(no_HF_TOKEN) {repo_id}")
+                        remote_results[label] = (False, f"SKIP(no_hf_auth) {repo_id}")
                         continue
                     futures[label] = pool.submit(
                         upload_checkpoint_hf,
