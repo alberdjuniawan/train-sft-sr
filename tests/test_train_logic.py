@@ -292,6 +292,69 @@ class TrainLogicTests(unittest.TestCase):
                 [(ex["prompt"], ex["completion"]) for ex in examples_serial],
             )
 
+    def test_make_conversation_examples_and_cache_identity_messages_mode(self):
+        import types
+        from unittest import mock
+
+        fake_trl = types.ModuleType("trl")
+        fake_ctu = types.ModuleType("trl.chat_template_utils")
+        fake_ctu.get_training_chat_template = lambda tok: tok.chat_template
+        fake_ctu.has_generation_markers = lambda tmpl: "{% generation %}" in (tmpl or "")
+        fake_trl.chat_template_utils = fake_ctu
+
+        tok = DummyTokenizer()
+        rows = [
+            {
+                "sample_id": "conv-short",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "u1"},
+                    {"role": "assistant", "content": "a1"},
+                    {"role": "user", "content": "u2"},
+                    {"role": "assistant", "content": "a2"},
+                ],
+            },
+            {
+                "sample_id": "conv-long",
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": " ".join(["w"] * 25)},
+                    {"role": "assistant", "content": "a1"},
+                ],
+            },
+        ]
+        with mock.patch.dict(sys.modules, {"trl": fake_trl, "trl.chat_template_utils": fake_ctu}):
+            with self.assertRaises(ValueError):
+                train.make_conversation_examples(rows, tok, max_length=20, filter_overlong=False)
+            filtered = train.make_conversation_examples(
+                rows, tok, max_length=20, filter_overlong=True, include_thinking_kwargs=False
+            )
+            self.assertEqual(len(filtered), 1)
+            self.assertEqual(set(filtered[0].keys()), {"messages"})
+            self.assertEqual(len(filtered[0]["messages"]), 5)
+
+        cfg = config.ContentExpertConfig(profile="b300")
+        with mock.patch.object(train.importlib.metadata, "version", return_value="1.0.0"):
+            _, key_msg = train.compute_cache_identity(
+                expected_hashes={"train": "a", "validation": "b"},
+                cfg=cfg,
+                chat_template="tmpl",
+                train_limit=None,
+                validation_limit=140,
+                source_sha256="src",
+                expand_turns=False,
+            )
+            _, key_exp = train.compute_cache_identity(
+                expected_hashes={"train": "a", "validation": "b"},
+                cfg=cfg,
+                chat_template="tmpl",
+                train_limit=None,
+                validation_limit=140,
+                source_sha256="src",
+                expand_turns=True,
+            )
+        self.assertNotEqual(key_msg, key_exp)
+
 
 if __name__ == "__main__":
     unittest.main()
