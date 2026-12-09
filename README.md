@@ -5,6 +5,9 @@ Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/fina
 - Bisa diuji penuh alurnya di laptop tanpa GPU lewat **Local E2E Mock Test** memakai tokenizer asli `aitf-ub-b2-2026/ub-sr-all-cpt` dan cuplikan data nyata.
 - Menulis semua data & checkpoint ke **disk lokal NVMe** terlebih dahulu, lalu mencadangkan ke **Google Drive (`rclone`)** + **W&B Artifacts** (fixed online via `src/config.py`) + **HF Mirror** (opsional) dengan verifikasi dan rotasi maksimal **5 checkpoint** (`1 best eval_loss + 4 terbaru`).
 
+**Daftar Isi:**
+[Struktur Repositori](#1-struktur-repositori) · [Dataset & Audit Token](#2-dataset--hasil-audit-token-lokal) · [Flow Pipeline](#3-flow-end-to-end-pipeline) · [Mode Pengujian](#4-mode-pengujian-local-e2e-mock-test-vs-real-gpu-smoke-test) · [Profil Hardware](#5-profil-hardware--pengaturan-b300-vs-gpu-lain) · [Checkpoint & Resume](#6-flow-penyimpanan--pemulihan-checkpoint) · [Panduan HPC B300](#7-tata-cara-lengkap-di-hpc-b300-dari-nol-smoke-test-sampai-full-training) · [Troubleshooting](#8-troubleshooting-singkat)
+
 ---
 
 ## 1. Struktur Repositori
@@ -12,7 +15,7 @@ Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/fina
 ```text
 train-sft-sr/
 ├── .env.example                 # Template token HF, W&B, dan RCLONE_REMOTE_DEST
-├── .gitignore                   # Abaikan *.jsonl, *.jsonl.gz, tokenized_cache/, outputs/, logs/, .env
+├── .gitignore                   # Abaikan data/raw/*.jsonl*, data/prepared/*.jsonl.gz, tokenized_cache/, .arrow_build/, outputs/, logs/, wandb*/, .env
 ├── requirements.txt             # Dependensi HPC (unsloth, fla, transformers 5.18, trl 1.14.1, peft, wandb, dll.)
 ├── data/
 │   ├── raw/                     # Dataset mentah lokal (di-ignore Git): all.jsonl & sft_final_tim5_emosiConv_clean.jsonl
@@ -110,11 +113,14 @@ Pipeline ini mendukung **2 level pengujian** sebelum full run B300:
 Disediakan di [tests/test_local_e2e_mock.py](tests/test_local_e2e_mock.py) (offline) dan [scripts/run_smoke_mock_live.py](scripts/run_smoke_mock_live.py) (online ke W&B & HF nyata tanpa perlu download PyTorch CUDA `2,7 GB`):
 
 ```bash
-# 1. Offline unittest lengkap (tanpa jaringan/kredensial):
-python3 -m unittest discover -s tests -v
+# 0. Siapkan .venv ringan di laptop (sekali saja; butuh huggingface_hub & deps evaluasi untuk ke-34 test + live mock):
+uv venv .venv   # atau: python3 -m venv .venv
+uv pip install --python .venv/bin/python wandb rouge-score sacrebleu transformers==5.18.0 huggingface-hub jinja2
+
+# 1. Offline unittest lengkap (34 test, tanpa jaringan/kredensial/GPU):
+.venv/bin/python -m unittest discover -s tests -v
 
 # 2. Live verbose smoke mock di laptop (butuh .env: push nyata ke HF Mirror & grafik/Artifact W&B + uji resume):
-uv pip install --python .venv/bin/python wandb rouge-score sacrebleu transformers==5.18.0 huggingface-hub jinja2
 .venv/bin/python -u scripts/run_smoke_mock_live.py
 ```
 
@@ -212,17 +218,17 @@ Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smok
    git clone https://github.com/alberdjuniawan/train-sft-sr.git
    cd train-sft-sr
    ```
-2. **Pasang `.env` dari laptop (cara tercepat):**
-   Salin file `.env` yang sudah dikonfigurasi dari laptop ke root folder `train-sft-sr` di B300 lalu kunci izinnya:
+2. **Siapkan `.env` dari template atau salin dari laptop:**
+   Salin file `.env` yang sudah dikonfigurasi dari laptop ke root folder `train-sft-sr` di B300 (atau buat baru dari `.env.example`: `cp .env.example .env`) lalu kunci izinnya:
    ```bash
    chmod 600 .env
    ```
-   Pastikan isi utama `.env` lengkap:
+   Pastikan isi utama `.env` lengkap sesuai kebutuhan:
    - `HF_TOKEN=...`
    - `WANDB_API_KEY=...`, `WANDB_BASE_URL=...`, `WANDB_ENTITY=...`, `WANDB_PROJECT=...`
    - `HF_PREPARED_REPO=<user>/<repo_dataset_prepared>`
    - `HF_MIRROR_REPOS=<user>/<repo_checkpoint_mirror>`
-   - `RCLONE_REMOTE_DEST=` (biarkan kosong jika checkpoint cukup ke lokal + HF Mirror + W&B Artifacts)
+   - `RCLONE_REMOTE_DEST=` (biarkan kosong jika checkpoint cukup ke lokal + HF Mirror + W&B Artifacts; lihat `.env.example` untuk opsi `RCLONE_BWLIMIT` & `RCLONE_LOG_INTERVAL`)
 3. **Transfer `data/prepared/` (`431 MB`):**
    - **Otomatis lewat `run_b300.sh` (paling praktis):** jika `HF_PREPARED_REPO` terisi di `.env`, skrip [`scripts/run_b300.sh`](scripts/run_b300.sh) otomatis mengunduh `data/prepared/` pada run pertama saat folder tersebut belum ada.
    - **Manual lewat HF Dataset CLI (opsional):**
@@ -318,7 +324,7 @@ Lewati langkah ini jika backup checkpoint sudah cukup memakai **HF Mirror (`HF_M
    unzip -j /tmp/rclone.zip '*/rclone' -d ~/.local/bin/ && chmod +x ~/.local/bin/rclone
    export PATH="$HOME/.local/bin:$PATH"
    ```
-2. *(Opsional khusus HPC pemerintah agar token Drive tidak masuk `~/.config/rclone/rclone.conf`)*: arahkan lokasi config ke folder proyek yang gampang dihapus setelah selesai:
+2. *(Opsional khusus HPC pemerintah agar token Drive tidak masuk `~/.config/rclone/rclone.conf`)*: arahkan lokasi config ke folder proyek yang gampang dihapus setelah selesai (tambahkan baris ini ke `.env` jika memakai `run_b300.sh` mode background):
    ```bash
    export RCLONE_CONFIG="$PWD/.rclone.conf"
    ```
@@ -365,7 +371,7 @@ bash scripts/run_b300.sh \
   --smoke-test \
   --smoke-filter-overlong \
   --max-length 4096 \
-  --wandb-project aitf-sr-sft-smoke
+  --wandb-project aitf-sr5-sft-smoke
 
 # Pantau log real-time (aman Ctrl+C tanpa mematikan proses):
 tail -F "logs/${SMOKE_RUN}.log"
@@ -373,7 +379,7 @@ tail -F "logs/${SMOKE_RUN}.log"
 
 Catatan alternatif:
 - Jika memakai `bash scripts/run_smoke_small_gpu.sh --profile b300` (atau `--profile a100` / default T4), pastikan `data/prepared/` sudah diunduh lebih dulu (`hf_data_sync.py download`) karena `run_smoke_small_gpu.sh` tidak mengunduh dataset otomatis.
-- Bila `WANDB_PROJECT` di `.env` diisi (mis. `aitf-sr-sft`), flag `--wandb-project "...-smoke"` menjaga metrik smoke test terpisah dari dashboard full run.
+- Bila `WANDB_PROJECT` di `.env` diisi project kustom (bukan `aitf-sr5-sft`), flag `--wandb-project aitf-sr5-sft-smoke` menjaga metrik smoke test tetap terpisah dari dashboard full run.
 
 **Checklist verifikasi setelah smoke test selesai:**
 1. **Log `logs/smoke-b300-*.log`:** pastikan muncul `FLA dispatch: fla.ops.gated_delta_rule`, `Tokenizing shard` / `Reuse cache`, mask `assistant_only_loss` valid, `[CKPT_SUCCESS][local]`, `[CKPT_SUCCESS][hf_1]`, `[CKPT_SUCCESS][wandb_artifact]`, lalu `Training selesai`.
@@ -400,7 +406,7 @@ Setelah smoke test lulus di node **B300**:
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
    - **Auto-download dataset:** jika `data/prepared/manifest.json` belum ada dan `HF_PREPARED_REPO` terisi, dataset langsung diunduh dari Hugging Face.
    - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada, tahap ini langsung *reuse*.
-   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (sesuai `WANDB_PROJECT` / default `aitf-sr5-sft`), sync checkpoint tiap `50` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step dari ekspansi turn assistant multi-turn, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (sesuai `WANDB_PROJECT` / default `aitf-sr5-sft`), sync checkpoint tiap `50` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
 4. **Jika job terhenti atau pindah node B300 baru (`--resume` otomatis):**
    - **Di node yang sama:** jalankan ulang `bash scripts/run_b300.sh` (atau `--fg`). Skrip mendeteksi checkpoint lokal / `HF_MIRROR_REPOS` / `RCLONE_REMOTE_DEST` dan otomatis menyertakan `--resume`.
    - **Jika pindah ke node B300 baru:** cukup `git clone`, salin `.env`, buat `.venv` (`scripts/create_venv_hpc.sh`), lalu jalankan `bash scripts/run_b300.sh`. Skrip otomatis mengunduh `data/prepared/` (jika `HF_PREPARED_REPO` diset), mendeteksi checkpoint di `HF_MIRROR_REPOS` (via `hf_has_checkpoints()`), memulihkan `wandb_run_id.txt` & checkpoint tertinggi, lalu melanjutkan training di run W&B yang sama.
@@ -415,7 +421,8 @@ Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapt
 ```bash
 mkdir -p logs
 
-# 1. Evaluasi pada 2.110 percakapan held-out test (metrik generation + schema + judging + BERTScore)
+# 1. Evaluasi pada 2.110 percakapan held-out test (metrik eval_loss + schema/ROUGE/BLEU/judging/BERTScore;
+#    opsional: --generation-samples N untuk subset generasi atau --skip-bertscore agar lebih cepat)
 nohup .venv/bin/python -u src/run_hpc.py evaluate \
   --prepared-dir data/prepared \
   --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
@@ -443,3 +450,12 @@ rm -f .env .rclone.conf
 # Opsional: hapus cache sementara jika memakai scratch bersama
 # rm -rf outputs/.hf_home
 ```
+
+---
+
+## 8. Troubleshooting Singkat
+
+- **`Run ... sudah berjalan (PID=...)` / `lock ... masih dipegang proses lain`:** `run_b300.sh` memakai `flock` dan file `logs/<run_name>.pid` agar tidak ada dua proses training menimpa checkpoint yang sama. Cek proses aktif dengan `ps -fp $(cat logs/<run_name>.pid)` atau gunakan `--run-name` berbeda untuk eksperimen terpisah.
+- **`ERROR: data/prepared/manifest.json tidak ditemukan`:** Pastikan `HF_PREPARED_REPO` terisi di `.env` (untuk auto-download saat `run_b300.sh`), atau transfer manual folder `data/prepared/` via `rsync` / `src/hf_data_sync.py download`.
+- **OOM saat training / evaluasi:** Turunkan `--micro-bs` sambil menaikkan `--grad-acc` agar `effective batch size` tetap `32` (mis. `bash scripts/run_b300.sh --micro-bs 4 --grad-acc 8`), atau turunkan `--eval-bs 4`.
+- **`FLA` tidak tersedia di GPU uji non-B300:** Gunakan `bash scripts/run_smoke_small_gpu.sh` (sudah menyertakan `--allow-torch-attention`), jangan matikan requirement FLA untuk full training `b300`.
