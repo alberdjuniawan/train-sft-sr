@@ -366,6 +366,11 @@ def build_fake_ml_modules(
                         row["prompt"] + row["completion"], tokenize=False, add_generation_prompt=False
                     )
                     ids = processing_class(txt, add_special_tokens=False)["input_ids"]
+                elif "messages" in row:
+                    txt = processing_class.apply_chat_template(
+                        row["messages"], tokenize=False, add_generation_prompt=False
+                    )
+                    ids = processing_class(txt, add_special_tokens=False)["input_ids"]
                 else:
                     ids = [1, 2, 3]
                 out.append({"input_ids": ids[:64], "labels": [-100, 1, 2]})
