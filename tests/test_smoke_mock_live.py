@@ -254,6 +254,317 @@ class SmokeMockLiveTests(unittest.TestCase):
         self.assertIn("--wandb-entity", cmd)
         self.assertIn("team-x", cmd)
 
+        args_fast = parser.parse_args([
+            "evaluate",
+            "--model", "outputs/merged_b300_16bit",
+            "--generation-samples", "300",
+            "--generation-batch-size", "16",
+            "--bertscore-device", "cuda",
+            "--resume",
+            "--skip-loss",
+            "--vllm-url", "http://127.0.0.1:8000/v1",
+            "--vllm-concurrency", "24",
+        ])
+        captured.clear()
+        with mock.patch.object(run_hpc, "run", side_effect=lambda cmd: captured.append(cmd)):
+            run_hpc.cmd_evaluate(args_fast)
+        cmd_fast = captured[0]
+        self.assertIn("--model", cmd_fast)
+        self.assertIn("--generation-batch-size", cmd_fast)
+        self.assertIn("16", cmd_fast)
+        self.assertIn("--bertscore-device", cmd_fast)
+        self.assertIn("cuda", cmd_fast)
+        self.assertIn("--resume", cmd_fast)
+        self.assertIn("--skip-loss", cmd_fast)
+        self.assertIn("--vllm-url", cmd_fast)
+        self.assertIn("--vllm-concurrency", cmd_fast)
+
+    def test_batched_generation_and_atomic_resume_heal_partial_jsonl(self):
+        import numpy as np
+
+        class _BatchedTok:
+            eos_token_id = 2
+            pad_token_id = 0
+            padding_side = "right"
+
+            def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False):
+                return f"[{msgs[-1]['content']}]"
+
+            def __call__(self, texts, padding=False, return_tensors=None, add_special_tokens=False):
+                if isinstance(texts, str):
+                    ids = [100 + (ord(c) % 20) for c in texts]
+                    return {"input_ids": ids}
+                assert self.padding_side == "left"
+                seqs = [[100 + (ord(c) % 20) for c in t] for t in texts]
+                max_len = max(len(s) for s in seqs)
+                padded = [[0] * (max_len - len(s)) + s for s in seqs]
+                masks = [[0] * (max_len - len(s)) + [1] * len(s) for s in seqs]
+                return {
+                    "input_ids": mock_runtime.FakeTensor(padded, dtype=np.int64),
+                    "attention_mask": mock_runtime.FakeTensor(masks, dtype=np.int64),
+                }
+
+            def decode(self, token_ids, skip_special_tokens=True):
+                vals = [int(x) for x in token_ids if not skip_special_tokens or int(x) not in (0, 2)]
+                return " ".join(f"w{x}" for x in vals)
+
+        class _BatchedModel:
+            device = "cuda:0"
+
+            def generate(self, input_ids=None, attention_mask=None, max_new_tokens=16, pad_token_id=0, **kwargs):
+                rows_out = []
+                prompt_w = input_ids.shape[1]
+                for i in range(input_ids.shape[0]):
+                    row_prompt = input_ids[i].tolist()
+                    # First row emits 2 tokens + EOS + PAD; later rows hit max_new_tokens without EOS
+                    gen = [11, 12, 2, 0] if i == 0 else [21, 22, 23, 24]
+                    gen = gen[:max_new_tokens] + [0] * max(0, 4 - len(gen[:max_new_tokens]))
+                    rows_out.append(row_prompt + gen[:4])
+                out = mock_runtime.FakeTensor(rows_out, dtype=np.int64)
+                assert out.shape[1] == prompt_w + 4
+                return out
+
+        rows = [
+            {
+                "sample_id": "dup-tim5",
+                "task": "esai",
+                "_mix": {"origin": "synthetic"},
+                "messages": [{"role": "user", "content": "short"}, {"role": "assistant", "content": "w21 w22 w23"}],
+            },
+            {
+                "sample_id": "dup-tim5",
+                "task": "esai",
+                "_mix": {"origin": "synthetic"},
+                "messages": [{"role": "user", "content": "much longer prompt"}, {"role": "assistant", "content": "w11 w12"}],
+            },
+            {
+                "sample_id": "tim2-1",
+                "task": "flashcard",
+                "_mix": {"origin": "tim2"},
+                "messages": [{"role": "user", "content": "mid prompt"}, {"role": "assistant", "content": "w21 w22 w23"}],
+            },
+        ]
+
+        fake_torch = types.SimpleNamespace(
+            cuda=types.SimpleNamespace(
+                is_available=lambda: False,
+                synchronize=lambda: None,
+                max_memory_allocated=lambda: 0,
+                max_memory_reserved=lambda: 0,
+            ),
+            inference_mode=mock_runtime.contextlib.nullcontext,
+        )
+        fake_sacrebleu = types.ModuleType("sacrebleu")
+        fake_sacrebleu.corpus_bleu = lambda preds, refs: types.SimpleNamespace(score=33.0)
+        fake_rouge_mod = types.ModuleType("rouge_score.rouge_scorer")
+        fake_rouge_mod.RougeScorer = lambda *a, **k: types.SimpleNamespace(
+            score=lambda ref, pred: {m: types.SimpleNamespace(fmeasure=0.5) for m in ("rouge1", "rouge2", "rougeL")}
+        )
+        fake_rouge_pkg = types.ModuleType("rouge_score")
+        fake_rouge_pkg.rouge_scorer = fake_rouge_mod
+
+        tok = _BatchedTok()
+        model = _BatchedModel()
+        with tempfile.TemporaryDirectory() as tmp:
+            pred_path = Path(tmp) / "held_out_test_predictions.jsonl"
+            # Pre-seed row 0 (duplicate sample_id!) + truncated trailing crash line
+            pred_path.write_text(
+                json.dumps({
+                    "eval_index": 0,
+                    "sample_id": "dup-tim5",
+                    "source": "tim5",
+                    "task": "esai",
+                    "status": "generated",
+                    "reference": "w21 w22 w23",
+                    "prediction": "cached row zero",
+                    "input_tokens": 7,
+                    "output_tokens": 3,
+                    "reached_generation_limit": False,
+                    "generation_latency_seconds": 0.2,
+                    "time_to_first_token_seconds": None,
+                    "output_tokens_per_second": 15.0,
+                }) + "\n" + '{"eval_index": 1, "trunc',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                sys.modules,
+                {
+                    "torch": fake_torch,
+                    "sacrebleu": fake_sacrebleu,
+                    "rouge_score": fake_rouge_pkg,
+                    "rouge_score.rouge_scorer": fake_rouge_mod,
+                },
+            ):
+                res = evaluate.evaluate_generation(
+                    model,
+                    tok,
+                    rows,
+                    max_length=40,
+                    limit=0,
+                    max_new_tokens=3,
+                    predictions_path=pred_path,
+                    batch_size=2,
+                    resume=True,
+                    use_unsloth_for_inference=False,
+                )
+
+            self.assertEqual(tok.padding_side, "right")
+            self.assertEqual(res["count"], 3)
+            saved = [json.loads(line) for line in pred_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(saved), 3)
+            self.assertEqual([r["eval_index"] for r in saved], [0, 2, 1])
+            self.assertEqual(saved[0]["prediction"], "cached row zero")
+            # Remaining items sorted by prompt len: idx 2 ("mid prompt", len 12) runs before idx 1 ("much longer prompt", len 20)
+            by_idx = {r["eval_index"]: r for r in saved}
+            self.assertEqual(by_idx[2]["prediction"], "w11 w12")
+            self.assertEqual(by_idx[2]["output_tokens"], 3)
+            self.assertFalse(by_idx[2]["reached_generation_limit"])
+            self.assertEqual(by_idx[1]["prediction"], "w21 w22 w23")
+            self.assertEqual(by_idx[1]["output_tokens"], 3)
+            self.assertTrue(by_idx[1]["reached_generation_limit"])
+
+    def test_bertscore_falls_back_to_cpu_on_cuda_oom(self):
+        import numpy as np
+
+        calls = []
+
+        class _FakeF1:
+            def __init__(self, vals):
+                self._vals = vals
+
+            def tolist(self):
+                return self._vals
+
+        def _fake_score(preds, refs, model_type=None, batch_size=None, device=None, verbose=False):
+            calls.append((device, batch_size))
+            if device == "cuda":
+                raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+            return None, None, _FakeF1([0.88] * len(preds))
+
+        fake_bs_mod = types.ModuleType("bert_score")
+        fake_bs_mod.score = _fake_score
+        with mock.patch.dict(sys.modules, {"bert_score": fake_bs_mod}):
+            scores = evaluate.bertscore_by_group(
+                {("tim2", "pilgan"): ["pred 1"]},
+                {("tim2", "pilgan"): ["ref 1"]},
+                device="cuda",
+                batch_size=32,
+            )
+        self.assertEqual(calls, [("cuda", 32), ("cpu", 8)])
+        self.assertAlmostEqual(scores[("tim2", "pilgan")], 0.88)
+
+    def test_vllm_sse_streaming_evaluation_collects_ttft_and_usage(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _VllmHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/v1/models":
+                    body = json.dumps({"data": [{"id": "ub-sr-all-sft"}]}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(length).decode("utf-8"))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                is_json = "SKEMA" in req["prompt"]
+                events = (
+                    [
+                        {"choices": [{"text": '{"final_score": 88, ', "finish_reason": None}]},
+                        {"choices": [{"text": '"feedback": "baik"}', "finish_reason": "stop"}], "usage": {"completion_tokens": 9}},
+                    ]
+                    if is_json
+                    else [
+                        {"choices": [{"text": "Potongan panjang...", "finish_reason": "length"}], "usage": {"completion_tokens": req["max_tokens"]}},
+                    ]
+                )
+                for ev in events:
+                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _VllmHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        class _SimpleTok:
+            def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False):
+                return msgs[-1]["content"]
+
+            def __call__(self, text, add_special_tokens=False):
+                return {"input_ids": list(range(len(text.split())))}
+
+        fake_sacrebleu = types.ModuleType("sacrebleu")
+        fake_sacrebleu.corpus_bleu = lambda preds, refs: types.SimpleNamespace(score=45.0)
+        fake_rouge_mod = types.ModuleType("rouge_score.rouge_scorer")
+        fake_rouge_mod.RougeScorer = lambda *a, **k: types.SimpleNamespace(
+            score=lambda ref, pred: {m: types.SimpleNamespace(fmeasure=0.5) for m in ("rouge1", "rouge2", "rougeL")}
+        )
+        fake_rouge_pkg = types.ModuleType("rouge_score")
+        fake_rouge_pkg.rouge_scorer = fake_rouge_mod
+
+        rows = [
+            {
+                "sample_id": "v1",
+                "task": "judging",
+                "_mix": {"origin": "tim2"},
+                "messages": [
+                    {"role": "user", "content": 'Nilai [SKEMA_KELUARAN] {"final_score": 0, "feedback": "t"}'},
+                    {"role": "assistant", "content": '{"final_score": 88, "feedback": "baik"}'},
+                ],
+            },
+            {
+                "sample_id": "v2",
+                "task": "esai",
+                "_mix": {"origin": "synthetic"},
+                "messages": [
+                    {"role": "user", "content": "Jelaskan materi singkat ini"},
+                    {"role": "assistant", "content": "Penjelasan ringkas"},
+                ],
+            },
+        ]
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                pred_path = Path(tmp) / "vllm_preds.jsonl"
+                with mock.patch.dict(
+                    sys.modules,
+                    {
+                        "sacrebleu": fake_sacrebleu,
+                        "rouge_score": fake_rouge_pkg,
+                        "rouge_score.rouge_scorer": fake_rouge_mod,
+                    },
+                ):
+                    res = evaluate.evaluate_generation(
+                        None,
+                        _SimpleTok(),
+                        rows,
+                        max_length=128,
+                        limit=0,
+                        max_new_tokens=5,
+                        predictions_path=pred_path,
+                        vllm_url=f"http://127.0.0.1:{server.server_port}/v1",
+                        vllm_concurrency=2,
+                    )
+                self.assertEqual(res["count"], 2)
+                self.assertEqual(res["reached_generation_limit"], 1)
+                self.assertEqual(res["by_source_task"]["tim2/judging"]["json_valid_rate"], 1.0)
+                self.assertEqual(res["by_source_task"]["tim2/judging"]["judge_score_mae"], 0.0)
+                self.assertIn("mean", res["inference"]["overall"]["ttft"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
