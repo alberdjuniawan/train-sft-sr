@@ -110,7 +110,7 @@ class ContentExpertConfig:
     require_bf16: bool | None = None
     require_fla: bool | None = None
 
-    eval_save_steps: int = 100
+    eval_save_steps: int = 50
     save_total_limit: int = 5
     logging_steps: int = 10
     neftune_noise_alpha: float = 5.0
