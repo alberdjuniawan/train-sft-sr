@@ -9,11 +9,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from checkpoint_mirrors import (
     REQUIRED_CHECKPOINT_FILES,
     copy_checkpoint_verified,
+    hf_has_checkpoints,
+    hf_restore_wandb_run_id,
     is_complete_checkpoint,
     list_complete_checkpoints,
     prune_local_checkpoints,
     select_retained_steps,
     stage_latest_checkpoint,
+    upload_checkpoint_hf,
 )
 
 
@@ -135,6 +138,67 @@ class CheckpointMirrorsTests(unittest.TestCase):
                     )
                 finder.assert_called_once_with("user", "aitf-sr5-sft-smoke", "run123")
                 self.assertEqual(staged.name, "checkpoint-150")
+
+    def test_upload_and_restore_hf_mirror_batches_manifest_and_wandb_run_id(self):
+        import os
+        import types
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            work_dir = base / "work"
+            ckpt_root = work_dir / "checkpoints"
+            ckpt = make_fake_checkpoint(ckpt_root, 100)
+            work_dir.mkdir(parents=True, exist_ok=True)
+            (work_dir / "wandb_run_id.txt").write_text("wb_hf_123\n", encoding="utf-8")
+
+            commits = []
+
+            class FakeApi:
+                def __init__(self, token=None):
+                    self.token = token
+
+                def create_repo(self, **kwargs):
+                    return None
+
+                def upload_folder(self, **kwargs):
+                    return None
+
+                def create_commit(self, **kwargs):
+                    commits.append(kwargs)
+
+            fake_hf = types.ModuleType("huggingface_hub")
+            fake_hf.HfApi = FakeApi
+            fake_hf.CommitOperationAdd = lambda path_in_repo, path_or_fileobj: ("ADD", path_in_repo)
+            fake_hf.CommitOperationDelete = lambda path_in_repo: ("DEL", path_in_repo)
+            fake_hf.hf_hub_download = lambda **kwargs: str(work_dir / "remote_run_id.txt")
+            (work_dir / "remote_run_id.txt").write_text("wb_hf_123\n", encoding="utf-8")
+
+            present_files = {50: set(REQUIRED_CHECKPOINT_FILES), 100: set(REQUIRED_CHECKPOINT_FILES)}
+            # include keep_limit=1 so step 50 is pruned together with MANIFEST & wandb_run_id in 1 commit
+            with (
+                mock.patch.dict(sys.modules, {"huggingface_hub": fake_hf}),
+                mock.patch.dict(os.environ, {"HF_TOKEN": "hf_test"}, clear=False),
+                mock.patch("checkpoint_mirrors._hf_list_steps", return_value=present_files),
+            ):
+                summary = upload_checkpoint_hf(
+                    ckpt, "org/mirror", "run1", best_step=100, keep_limit=1, work_dir=work_dir
+                )
+                self.assertIn("retained=[100]", summary)
+                self.assertEqual(len(commits), 1)
+                ops = commits[0]["operations"]
+                self.assertIn(("ADD", "runs/run1/checkpoints/MANIFEST.json"), ops)
+                self.assertIn(("ADD", "runs/run1/wandb_run_id.txt"), ops)
+                self.assertIn(("DEL", "runs/run1/checkpoints/checkpoint-50/"), ops)
+                self.assertTrue(hf_has_checkpoints(["org/mirror"], "run1"))
+
+            (work_dir / "wandb_run_id.txt").unlink()
+            with (
+                mock.patch.dict(sys.modules, {"huggingface_hub": fake_hf}),
+                mock.patch.dict(os.environ, {"HF_TOKEN": "hf_test"}, clear=False),
+            ):
+                self.assertTrue(hf_restore_wandb_run_id(["org/mirror"], "run1", work_dir))
+                self.assertEqual((work_dir / "wandb_run_id.txt").read_text(encoding="utf-8"), "wb_hf_123")
 
 
 if __name__ == "__main__":
