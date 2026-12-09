@@ -466,9 +466,9 @@ Pastikan folder `logs/` ada:
 ```bash
 mkdir -p logs
 ```
-Merge `best_adapter` menjadi model `16-bit` penuh dan push ke Hugging Face (`aitf-ub-b2-2026/ub-sr-all-sft`):
+Merge `best_adapter` menjadi model `16-bit` penuh dan push ke Hugging Face (`aitf-ub-b2-2026/ub-sr-all-sft`, tambahkan `--public` jika memakai repo public agar tidak memakan kuota private org, atau tambah `--upload-only` bila hasil merge lokal sudah ada):
 ```bash
-nohup .venv/bin/python -u src/run_hpc.py merge --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/merged_b300_16bit --profile b300 --push-repo aitf-ub-b2-2026/ub-sr-all-sft > logs/merge_b300.log 2>&1 < /dev/null &
+nohup .venv/bin/python -u src/run_hpc.py merge --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/merged_b300_16bit --profile b300 --push-repo aitf-ub-b2-2026/ub-sr-all-sft --public > logs/merge_b300.log 2>&1 < /dev/null &
 ```
 Pantau log merge:
 ```bash
