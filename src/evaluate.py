@@ -392,12 +392,12 @@ def macro_source_task_metrics(generation: dict) -> dict:
 
 def main() -> None:
     try:
-        from .config import ContentExpertConfig, HARDWARE_PROFILES, setup_cuda_and_precision
+        from .config import ContentExpertConfig, HARDWARE_PROFILES, configure_wandb_env, setup_cuda_and_precision
         from .data_pipeline import read_jsonl, sha256_file
         from .model_setup import load_model_and_tokenizer
         from .train import load_dotenv_if_present, make_examples
     except ImportError:
-        from config import ContentExpertConfig, HARDWARE_PROFILES, setup_cuda_and_precision
+        from config import ContentExpertConfig, HARDWARE_PROFILES, configure_wandb_env, setup_cuda_and_precision
         from data_pipeline import read_jsonl, sha256_file
         from model_setup import load_model_and_tokenizer
         from train import load_dotenv_if_present, make_examples
@@ -419,17 +419,7 @@ def main() -> None:
     cfg = ContentExpertConfig(profile=args.profile)
     if args.max_length is not None:
         cfg.max_seq_length = args.max_length
-    if args.wandb_project:
-        cfg.wandb_project = args.wandb_project
-    elif os.environ.get("WANDB_PROJECT"):
-        cfg.wandb_project = os.environ["WANDB_PROJECT"]
-    if os.environ.get("WANDB_ENTITY"):
-        cfg.wandb_entity = os.environ["WANDB_ENTITY"]
-
-    os.environ.setdefault("WANDB_BASE_URL", cfg.wandb_base_url)
-    os.environ["WANDB_ENTITY"] = cfg.wandb_entity
-    os.environ["WANDB_PROJECT"] = cfg.wandb_project
-    os.environ["WANDB_MODE"] = cfg.wandb_mode
+    configure_wandb_env(cfg, cli_project=args.wandb_project)
 
     import unsloth  # noqa: F401
     import torch
