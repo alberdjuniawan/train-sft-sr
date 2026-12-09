@@ -91,7 +91,7 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
 [4. FULL TRAINING DI B300: bash scripts/run_b300.sh]
   • Tahap 1 (--pretokenize-only): bangun Arrow cache ke NVMe lokal (dataset_num_proc=16) + tanda .complete
   • Tahap 2 (train.py): BF16, adamw_torch_fused, micro_bs=8 x grad_acc=4 (eff_bs=32, 9.274 step), eval_bs=8
-  • Tiap 50 step: simpan lokal -> rclone Drive -> W&B Artifacts -> (opsional HF Mirror)
+  • Tiap 100 step: simpan lokal -> rclone Drive -> W&B Artifacts -> (opsional HF Mirror)
   • Tiap 180 detik (background): sync log & wandb_run_id.txt ke Drive
   • Jika job mati / pindah node: jalankan lagi bash scripts/run_b300.sh -> auto --resume
 
@@ -187,7 +187,7 @@ bash scripts/run_smoke_small_gpu.sh
 ## 6. Flow Penyimpanan & Pemulihan Checkpoint
 
 ```text
-[A] TIAP 50 STEP (on_save)
+[A] TIAP 100 STEP (on_save)
   1. Simpan ke Disk Lokal NVMe: outputs/runs/<run_name>/checkpoints/checkpoint-<step>/
      └─ Verifikasi 7 file wajib > 0 byte & global_step == step
      └─ Rotasi lokal: sisakan maks 5 (1 best eval_loss + 4 terbaru)
@@ -450,7 +450,7 @@ Setelah smoke test lulus di node **B300**:
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
    - **Auto-download dataset:** jika `data/prepared/manifest.json` belum ada dan `HF_PREPARED_REPO` terisi, dataset langsung diunduh dari Hugging Face.
    - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada, tahap ini langsung *reuse*.
-   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step dari ekspansi turn assistant multi-turn, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (`WANDB_PROJECT` di `.env`, mis. `aitf-sr-sft`, atau fallback `aitf-sr5-sft` di `src/config.py`), sync checkpoint tiap `50` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step dari ekspansi turn assistant multi-turn, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (`WANDB_PROJECT` di `.env`, mis. `aitf-sr-sft`, atau fallback `aitf-sr5-sft` di `src/config.py`), sync checkpoint tiap `100` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
 4. **Jika job terhenti atau pindah node B300 baru (`--resume` otomatis):**
    - **Di node yang sama:** jalankan ulang `bash scripts/run_b300.sh` (atau `--fg`). Skrip mendeteksi checkpoint lokal / `HF_MIRROR_REPOS` / `RCLONE_REMOTE_DEST` dan otomatis menyertakan `--resume`.
    - **Jika pindah ke node B300 baru:** cukup `git clone`, salin `.env`, buat `.venv` (`scripts/create_venv_hpc.sh`), lalu jalankan `bash scripts/run_b300.sh`. Skrip otomatis mengunduh `data/prepared/` (jika `HF_PREPARED_REPO` diset), mendeteksi checkpoint di `HF_MIRROR_REPOS` (via `hf_has_checkpoints()`), memulihkan `wandb_run_id.txt` & checkpoint tertinggi, lalu melanjutkan training di run W&B yang sama.
