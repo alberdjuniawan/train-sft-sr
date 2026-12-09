@@ -441,6 +441,8 @@ def main() -> None:
         cfg.max_seq_length = args.max_length
     if args.wandb_project:
         cfg.wandb_project = args.wandb_project
+    elif os.environ.get("WANDB_PROJECT"):
+        cfg.wandb_project = os.environ["WANDB_PROJECT"]
     use_bf16 = setup_cuda_and_precision(cfg.max_vram_gb)
     if cfg.require_bf16 and not use_bf16:
         raise RuntimeError(f"Profil {cfg.profile} memerlukan GPU BF16")
