@@ -225,7 +225,7 @@ Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smok
    ```
    Pastikan isi utama `.env` lengkap sesuai kebutuhan:
    - `HF_TOKEN=...`
-   - `WANDB_API_KEY=...`, `WANDB_BASE_URL=...`, `WANDB_ENTITY=...`, `WANDB_PROJECT=...`
+   - `WANDB_API_KEY=...`, `WANDB_BASE_URL=...`, `WANDB_ENTITY=...`, `WANDB_PROJECT=aitf-sr-sft` (atau nama project W&B tujuan)
    - `HF_PREPARED_REPO=<user>/<repo_dataset_prepared>`
    - `HF_MIRROR_REPOS=<user>/<repo_checkpoint_mirror>`
    - `RCLONE_REMOTE_DEST=` (biarkan kosong jika checkpoint cukup ke lokal + HF Mirror + W&B Artifacts; lihat `.env.example` untuk opsi `RCLONE_BWLIMIT` & `RCLONE_LOG_INTERVAL`)
@@ -360,13 +360,13 @@ Sebelum memulai full training ribuan step, lakukan smoke test singkat di **B300*
 
 ```bash
 SMOKE_RUN="smoke-b300-$(date +%Y%m%d-%H%M%S)"
-bash scripts/run_b300.sh --run-name "$SMOKE_RUN" --smoke-test --smoke-filter-overlong --max-length 4096 --wandb-project aitf-sr5-sft-smoke
+bash scripts/run_b300.sh --run-name "$SMOKE_RUN" --smoke-test --smoke-filter-overlong --max-length 4096 --wandb-project aitf-sr-sft-smoke
 tail -F "logs/${SMOKE_RUN}.log"
 ```
 
 Catatan alternatif:
 - Jika memakai `bash scripts/run_smoke_small_gpu.sh --profile b300` (atau `--profile a100` / default T4), pastikan `data/prepared/` sudah diunduh lebih dulu (`hf_data_sync.py download`) karena `run_smoke_small_gpu.sh` tidak mengunduh dataset otomatis.
-- Bila `WANDB_PROJECT` di `.env` diisi project kustom (bukan `aitf-sr5-sft`), flag `--wandb-project aitf-sr5-sft-smoke` menjaga metrik smoke test tetap terpisah dari dashboard full run.
+- Bila `WANDB_PROJECT` di `.env` diisi (mis. `aitf-sr-sft`), flag `--wandb-project aitf-sr-sft-smoke` menjaga metrik smoke test tetap terpisah dari dashboard full run (bila `WANDB_PROJECT` tidak diset, fallback default di `src/config.py` memakai `aitf-sr5-sft-smoke`).
 
 **Checklist verifikasi setelah smoke test selesai:**
 1. **Log `logs/smoke-b300-*.log`:** pastikan muncul `FLA dispatch: fla.ops.gated_delta_rule`, `Tokenizing shard` / `Reuse cache`, mask `assistant_only_loss` valid, `[CKPT_SUCCESS][local]`, `[CKPT_SUCCESS][hf_1]`, `[CKPT_SUCCESS][wandb_artifact]`, lalu `Training selesai`.
@@ -393,7 +393,7 @@ Setelah smoke test lulus di node **B300**:
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
    - **Auto-download dataset:** jika `data/prepared/manifest.json` belum ada dan `HF_PREPARED_REPO` terisi, dataset langsung diunduh dari Hugging Face.
    - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada, tahap ini langsung *reuse*.
-   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step dari ekspansi turn assistant multi-turn, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (sesuai `WANDB_PROJECT` / default `aitf-sr5-sft`), sync checkpoint tiap `50` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step dari ekspansi turn assistant multi-turn, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (`WANDB_PROJECT` di `.env`, mis. `aitf-sr-sft`, atau fallback `aitf-sr5-sft` di `src/config.py`), sync checkpoint tiap `50` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
 4. **Jika job terhenti atau pindah node B300 baru (`--resume` otomatis):**
    - **Di node yang sama:** jalankan ulang `bash scripts/run_b300.sh` (atau `--fg`). Skrip mendeteksi checkpoint lokal / `HF_MIRROR_REPOS` / `RCLONE_REMOTE_DEST` dan otomatis menyertakan `--resume`.
    - **Jika pindah ke node B300 baru:** cukup `git clone`, salin `.env`, buat `.venv` (`scripts/create_venv_hpc.sh`), lalu jalankan `bash scripts/run_b300.sh`. Skrip otomatis mengunduh `data/prepared/` (jika `HF_PREPARED_REPO` diset), mendeteksi checkpoint di `HF_MIRROR_REPOS` (via `hf_has_checkpoints()`), memulihkan `wandb_run_id.txt` & checkpoint tertinggi, lalu melanjutkan training di run W&B yang sama.
