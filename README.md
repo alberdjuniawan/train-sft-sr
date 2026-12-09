@@ -71,7 +71,7 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
         ▼
 [2. TRANSFER & SETUP HPC]
   • Kirim repo + data/prepared/ (via rsync/scp atau git clone + hf_data_sync.py download)
-  • Isi .env (HF_TOKEN, WANDB_API_KEY, RCLONE_REMOTE_DEST)
+  • Kredensial: pakai login CLI yang sudah ada (`wandb login` + `hf auth login`) atau isi `.env` opsional
   • Buat .venv + kernel: bash scripts/create_venv_hpc.sh
   • Setup rclone Drive + cek: bash scripts/setup_env.sh
 
@@ -138,16 +138,15 @@ bash scripts/run_smoke_small_gpu.sh
   - `--smoke-filter-overlong` aktif hanya saat `--smoke-test` agar sampel panjang `> 4096` dilewati tanpa gagal (sedangkan full run B300 melarang pemotongan/filter).
   - `--allow-torch-attention` aktif pada `run_smoke_small_gpu.sh` sebagai fallback bila `fla` belum tersedia di GPU kecil (sedangkan `b300` mewajibkan FLA).
 - **Pengaturan W&B otomatis & fixed online dari `src/config.py`:**
-  - Recording W&B (`wandb_mode="online"`), W&B Checkpoint Artifacts (`enable_wandb_ckpt_artifact=True`), `wandb_base_url`, dan `wandb_entity` sudah dikunci aktif di `src/config.py` tanpa opsi untuk mematikan logging W&B.
-  - Smoke test (`--smoke-test`) otomatis mengirim metrik & artifact ke project `aitf-sr5-sft-smoke`, sedangkan full run & ablasi masuk ke `aitf-sr5-sft`.
-  - Cukup isi `WANDB_API_KEY` di `.env`, lalu jalankan langsung (contoh di GPU kecil atau A100):
+  - Recording W&B (`wandb_mode="online"`) dan W&B Checkpoint Artifacts (`enable_wandb_ckpt_artifact=True`) dikunci aktif di `src/config.py` tanpa opsi untuk mematikan logging W&B.
+  - Smoke test (`--smoke-test`) otomatis masuk ke project `aitf-sr5-sft-smoke`, sedangkan full run & ablasi masuk ke `aitf-sr5-sft`.
+  - Autentikasi otomatis membaca login CLI yang sudah ada di HPC (`wandb login` via `~/.netrc` dan `hf auth login` via cache HF), tanpa wajib membuat `.env` (`WANDB_API_KEY` / `HF_TOKEN` hanya opsional jika belum login CLI).
   ```bash
   # Smoke test default (otomatis W&B online ke aitf-sr5-sft-smoke):
   bash scripts/run_smoke_small_gpu.sh
 
-  # Contoh smoke test di GPU A100 sekaligus backup rclone Google Drive:
-  RCLONE_REMOTE_DEST=gdrive:AITF_SMOKE \
-    bash scripts/run_smoke_small_gpu.sh --profile a100
+  # Contoh smoke test langsung di HPC A100:
+  bash scripts/run_smoke_small_gpu.sh --profile a100
   ```
 
 ---
@@ -213,11 +212,11 @@ bash scripts/run_smoke_small_gpu.sh
   python3 src/hf_data_sync.py download --repo <org_atau_user>/<repo_prepared> --output-dir data/prepared
   ```
 
-### Langkah 2: Setup `.venv`, Kernel Jupyter, & `.env`
+### Langkah 2: Setup `.venv`, Kernel Jupyter, & Kredensial (Opsional `.env`)
 ```bash
 cd train-sft-sr
-cp .env.example .env
-# Edit .env: isi HF_TOKEN, WANDB_API_KEY, dan RCLONE_REMOTE_DEST (jika sudah siap)
+# Jika di HPC belum `hf auth login` / `wandb login`, atau ingin set RCLONE_REMOTE_DEST:
+# cp .env.example .env
 
 # Buat .venv terisolasi + install dependencies + daftar kernel JupyterLab:
 bash scripts/create_venv_hpc.sh
