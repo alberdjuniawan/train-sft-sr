@@ -414,18 +414,28 @@ def main() -> None:
     parser.add_argument("--skip-bertscore", action="store_true")
     parser.add_argument("--max-length", type=int, default=None)
     parser.add_argument("--wandb-project", default=None)
-    parser.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="online")
     args = parser.parse_args()
+
+    cfg = ContentExpertConfig(profile=args.profile)
+    if args.max_length is not None:
+        cfg.max_seq_length = args.max_length
+    if args.wandb_project:
+        cfg.wandb_project = args.wandb_project
+    elif os.environ.get("WANDB_PROJECT"):
+        cfg.wandb_project = os.environ["WANDB_PROJECT"]
+    if os.environ.get("WANDB_ENTITY"):
+        cfg.wandb_entity = os.environ["WANDB_ENTITY"]
+
+    os.environ.setdefault("WANDB_BASE_URL", cfg.wandb_base_url)
+    os.environ["WANDB_ENTITY"] = cfg.wandb_entity
+    os.environ["WANDB_PROJECT"] = cfg.wandb_project
+    os.environ["WANDB_MODE"] = cfg.wandb_mode
 
     import unsloth  # noqa: F401
     import torch
     import wandb
     from datasets import Dataset
     from trl import SFTConfig, SFTTrainer
-
-    os.environ.setdefault("WANDB_BASE_URL", "https://api.forge.coreweave.com")
-    os.environ.setdefault("WANDB_ENTITY", "nevadakenzie-brawijaya-university")
-    os.environ["WANDB_MODE"] = args.wandb_mode
 
     output = Path(args.output_dir).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -436,13 +446,6 @@ def main() -> None:
     if not torch.cuda.is_available():
         raise RuntimeError("Evaluasi memerlukan GPU CUDA")
 
-    cfg = ContentExpertConfig(profile=args.profile)
-    if args.max_length is not None:
-        cfg.max_seq_length = args.max_length
-    if args.wandb_project:
-        cfg.wandb_project = args.wandb_project
-    elif os.environ.get("WANDB_PROJECT"):
-        cfg.wandb_project = os.environ["WANDB_PROJECT"]
     use_bf16 = setup_cuda_and_precision(cfg.max_vram_gb)
     if cfg.require_bf16 and not use_bf16:
         raise RuntimeError(f"Profil {cfg.profile} memerlukan GPU BF16")
@@ -515,7 +518,7 @@ def main() -> None:
     result_path.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf8")
 
     run = wandb.init(
-        entity=os.environ["WANDB_ENTITY"],
+        entity=cfg.wandb_entity,
         project=cfg.wandb_project,
         name="sft-mixed-heldout-test",
         job_type="heldout-test",
