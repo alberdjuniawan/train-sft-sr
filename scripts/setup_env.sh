@@ -57,16 +57,19 @@ except Exception as exc:
 hf_ok = bool(resolve_hf_token())
 hf_src = "env HF_TOKEN" if os.environ.get("HF_TOKEN") else ("hf login cache" if hf_ok else "NOT SET")
 wb_hosts = sorted(_netrc_wandb_hosts())
+wb_env_key = os.environ.get("WANDB_API_KEY", "").strip()
 wb_ok = has_wandb_auth()
 wb_src = (
-    "env WANDB_API_KEY"
-    if os.environ.get("WANDB_API_KEY")
+    f"env WANDB_API_KEY (len={len(wb_env_key)})"
+    if wb_env_key
     else (f"~/.netrc ({', '.join(wb_hosts)})" if wb_hosts else "NOT SET")
 )
 print("rclone:", shutil.which("rclone") or "NOT INSTALLED")
 print("RCLONE_REMOTE_DEST:", os.environ.get("RCLONE_REMOTE_DEST") or "(belum diset)")
 print("HF auth:", f"OK ({hf_src})" if hf_ok else "NOT SET (jalankan `hf auth login` atau isi HF_TOKEN)")
 print("W&B auth:", f"OK ({wb_src})" if wb_ok else "NOT SET (jalankan `wandb login` atau isi WANDB_API_KEY)")
+if wb_env_key and len(wb_env_key) < 40:
+    print(f"  [WARN] WANDB_API_KEY hanya {len(wb_env_key)} karakter (minimal 40 karakter); cek .env atau env container.")
 PY
 
 if [[ -n "${RCLONE_REMOTE_DEST:-}" ]] && command -v rclone >/dev/null 2>&1; then
