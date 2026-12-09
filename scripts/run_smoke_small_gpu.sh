@@ -25,20 +25,20 @@ resolve_python() {
 PYTHON_BIN="$(resolve_python)"
 PREPARED_DIR="${PREPARED_DIR:-$REPO_ROOT/data/prepared}"
 OUTPUT_DIR="${OUTPUT_DIR:-$REPO_ROOT/outputs/smoke}"
-RUN_NAME="${RUN_NAME:-smoke-small-gpu-$(date +%Y%m%d-%H%M%S)}"
+PROFILE="${PROFILE:-small_gpu}"
+RUN_NAME="${RUN_NAME:-smoke-${PROFILE}-$(date +%Y%m%d-%H%M%S)}"
 MAX_LENGTH="${MAX_LENGTH:-4096}"
 MAX_STEPS="${MAX_STEPS:-10}"
 EVAL_STEPS="${EVAL_STEPS:-5}"
-WANDB_MODE="${WANDB_MODE:-disabled}"
 
 mkdir -p "$REPO_ROOT/logs"
 LOG_FILE="$REPO_ROOT/logs/${RUN_NAME}.log"
 
-echo "[$(date '+%F %T')] Smoke test GPU kecil ($RUN_NAME) -> log: $LOG_FILE"
+echo "[$(date '+%F %T')] Smoke test ($PROFILE | $RUN_NAME) -> log: $LOG_FILE"
 "$PYTHON_BIN" -u "$REPO_ROOT/src/train.py" \
   --prepared-dir "$PREPARED_DIR" \
   --output-dir "$OUTPUT_DIR" \
-  --profile small_gpu \
+  --profile "$PROFILE" \
   --model Qwen/Qwen3.5-0.8B \
   --run-name "$RUN_NAME" \
   --max-length "$MAX_LENGTH" \
@@ -47,6 +47,5 @@ echo "[$(date '+%F %T')] Smoke test GPU kecil ($RUN_NAME) -> log: $LOG_FILE"
   --smoke-test \
   --smoke-filter-overlong \
   --allow-torch-attention \
-  --wandb-mode "$WANDB_MODE" \
   --log-file "$LOG_FILE" \
   "$@" 2>&1 | tee "$LOG_FILE"
