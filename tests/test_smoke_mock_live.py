@@ -162,6 +162,98 @@ class SmokeMockLiveTests(unittest.TestCase):
             lines = pred_path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 2)
 
+    def test_select_test_rows_and_log_wandb_test_results(self):
+        rows = [
+            {"sample_id": "s1", "task": "esai", "_mix": {"origin": "synthetic"}},
+            {"sample_id": "s2", "task": "pilgan", "_mix": {"origin": "synthetic"}},
+            {"sample_id": "t1", "task": "flashcard", "_mix": {"origin": "tim2"}},
+            {"sample_id": "t2", "task": "judging", "_mix": {"origin": "tim2"}},
+        ]
+        self.assertEqual(len(evaluate.select_test_rows(rows, None)), 4)
+        subset = evaluate.select_test_rows(rows, 3)
+        self.assertEqual(len(subset), 3)
+        self.assertEqual({r["sample_id"] for r in subset}, {"s1", "s2", "t1"})
+        with self.assertRaises(ValueError):
+            evaluate.select_test_rows(rows, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pred_path = Path(tmp) / "held_out_test_predictions.jsonl"
+            pred_path.write_text(
+                json.dumps({
+                    "sample_id": "t1",
+                    "source": "tim2",
+                    "task": "flashcard",
+                    "status": "generated",
+                    "reference": "ref",
+                    "prediction": "pred",
+                    "output_tokens": 10,
+                    "generation_latency_seconds": 0.5,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            logged = []
+
+            class FakeTable:
+                def __init__(self, columns, data):
+                    self.columns = columns
+                    self.data = data
+
+            fake_wandb = types.SimpleNamespace(Table=FakeTable)
+            fake_run = types.SimpleNamespace(log=lambda payload: logged.append(payload))
+            metrics = {
+                "eval_loss": 1.25,
+                "rougeL": 0.6,
+                "by_source_task": {
+                    "tim2/flashcard": {
+                        "count": 1,
+                        "rouge1": 0.7,
+                        "rouge2": 0.5,
+                        "rougeL": 0.6,
+                        "bleu": 32.0,
+                        "bertscore_f1": 0.85,
+                        "json_valid_rate": 1.0,
+                        "latency": {"mean": 0.5},
+                        "ttft": {"mean": 0.1},
+                        "output_tokens_per_second": 20.0,
+                    }
+                },
+            }
+            evaluate.log_wandb_test_results(fake_run, metrics, pred_path, fake_wandb)
+            self.assertEqual(len(logged), 1)
+            payload = logged[0]
+            self.assertEqual(payload["test/eval_loss"], 1.25)
+            self.assertEqual(payload["test/by_source_task/tim2/flashcard/rougeL"], 0.6)
+            self.assertEqual(payload["test/summary_by_task"].data[0][0], "tim2/flashcard")
+            self.assertEqual(payload["test/samples"].data[0][0], "t1")
+
+    def test_run_hpc_evaluate_forwards_subset_and_wandb_flags(self):
+        import run_hpc
+
+        captured = []
+        parser = run_hpc.build_parser()
+        args = parser.parse_args([
+            "evaluate",
+            "--adapter", "outputs/runs/smoke/best_adapter",
+            "--max-test-rows", "15",
+            "--generation-samples", "15",
+            "--filter-overlong",
+            "--run-name", "eval-smoke",
+            "--wandb-project", "aitf-sft-smoke",
+            "--wandb-entity", "team-x",
+        ])
+        with mock.patch.object(run_hpc, "run", side_effect=lambda cmd: captured.append(cmd)):
+            run_hpc.cmd_evaluate(args)
+        cmd = captured[0]
+        self.assertIn("--max-test-rows", cmd)
+        self.assertIn("15", cmd)
+        self.assertIn("--filter-overlong", cmd)
+        self.assertIn("--run-name", cmd)
+        self.assertIn("eval-smoke", cmd)
+        self.assertIn("--wandb-project", cmd)
+        self.assertIn("aitf-sft-smoke", cmd)
+        self.assertIn("--wandb-entity", cmd)
+        self.assertIn("team-x", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
