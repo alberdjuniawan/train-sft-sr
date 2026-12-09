@@ -136,6 +136,62 @@ class TrainLogicTests(unittest.TestCase):
             resolved = os.environ.get("WANDB_PROJECT") or cfg.wandb_project
             self.assertEqual(resolved, "custom-smoke-proj")
 
+    def test_resolve_hf_token_reads_cli_login_cache_without_env(self):
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hf_home = Path(tmp) / "hf_home"
+            hf_home.mkdir()
+            (hf_home / "token").write_text("hf_cli_cached_tok\n", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"HF_HOME": str(hf_home)}, clear=False):
+                os.environ.pop("HF_TOKEN", None)
+                os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
+                os.environ.pop("HF_TOKEN_PATH", None)
+                with mock.patch("huggingface_hub.get_token", return_value=None):
+                    self.assertEqual(config.resolve_hf_token(), "hf_cli_cached_tok")
+
+    def test_configure_wandb_env_uses_cli_netrc_login_without_api_key(self):
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            netrc_file = Path(tmp) / "netrc"
+            netrc_file.write_text(
+                "machine api.wandb.ai\n  login user\n  password cli-wandb-tok\n",
+                encoding="utf-8",
+            )
+            netrc_file.chmod(0o600)
+
+            env_patch = {"NETRC": str(netrc_file)}
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                for key in ("WANDB_API_KEY", "WANDB_BASE_URL", "WANDB_ENTITY", "WANDB_PROJECT"):
+                    os.environ.pop(key, None)
+                self.assertTrue(config.has_wandb_auth())
+                cfg = config.ContentExpertConfig(profile="a100", smoke_test=True)
+                entity, project, base_url = config.configure_wandb_env(cfg)
+                self.assertEqual(base_url, "https://api.wandb.ai")
+                self.assertEqual(project, "aitf-sr5-sft-smoke")
+                self.assertIsNone(entity)
+                self.assertEqual(os.environ["WANDB_MODE"], "online")
+
+            netrc_forge = Path(tmp) / "netrc_forge"
+            netrc_forge.write_text(
+                "machine api.forge.coreweave.com\n  login user\n  password cli-forge-tok\n",
+                encoding="utf-8",
+            )
+            netrc_forge.chmod(0o600)
+            with mock.patch.dict(os.environ, {"NETRC": str(netrc_forge)}, clear=False):
+                for key in ("WANDB_API_KEY", "WANDB_BASE_URL", "WANDB_ENTITY", "WANDB_PROJECT"):
+                    os.environ.pop(key, None)
+                self.assertTrue(config.has_wandb_auth())
+                cfg = config.ContentExpertConfig(profile="b300")
+                entity, project, base_url = config.configure_wandb_env(cfg)
+                self.assertEqual(base_url, "https://api.forge.coreweave.com")
+                self.assertEqual(project, "aitf-sr5-sft")
+                self.assertEqual(entity, "nevadakenzie-brawijaya-university")
+
 
 if __name__ == "__main__":
     unittest.main()
