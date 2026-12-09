@@ -26,6 +26,10 @@ PYTHON_BIN="$(resolve_python)"
 echo "=== Preflight Environment ($PYTHON_BIN) ==="
 "$PYTHON_BIN" - <<'PY'
 import os, shutil, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path("src").resolve()))
+from config import _netrc_wandb_hosts, has_wandb_auth, resolve_hf_token
 
 print("Python:", sys.version.split()[0])
 for pkg in ("torch", "unsloth", "transformers", "trl", "peft", "datasets", "huggingface_hub", "wandb", "fla"):
@@ -45,10 +49,19 @@ try:
 except Exception as exc:
     print("GPU check error:", exc)
 
+hf_ok = bool(resolve_hf_token())
+hf_src = "env HF_TOKEN" if os.environ.get("HF_TOKEN") else ("hf login cache" if hf_ok else "NOT SET")
+wb_hosts = sorted(_netrc_wandb_hosts())
+wb_ok = has_wandb_auth()
+wb_src = (
+    "env WANDB_API_KEY"
+    if os.environ.get("WANDB_API_KEY")
+    else (f"~/.netrc ({', '.join(wb_hosts)})" if wb_hosts else "NOT SET")
+)
 print("rclone:", shutil.which("rclone") or "NOT INSTALLED")
 print("RCLONE_REMOTE_DEST:", os.environ.get("RCLONE_REMOTE_DEST") or "(belum diset)")
-print("HF_TOKEN:", "SET" if os.environ.get("HF_TOKEN") else "NOT SET")
-print("WANDB_API_KEY:", "SET" if os.environ.get("WANDB_API_KEY") else "NOT SET")
+print("HF auth:", f"OK ({hf_src})" if hf_ok else "NOT SET (jalankan `hf auth login` atau isi HF_TOKEN)")
+print("W&B auth:", f"OK ({wb_src})" if wb_ok else "NOT SET (jalankan `wandb login` atau isi WANDB_API_KEY)")
 PY
 
 if [[ -n "${RCLONE_REMOTE_DEST:-}" ]] && command -v rclone >/dev/null 2>&1; then
