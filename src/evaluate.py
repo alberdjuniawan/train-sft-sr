@@ -12,6 +12,18 @@ from collections import defaultdict
 from pathlib import Path
 
 
+DEFAULT_PREDICTION_TABLE_COLUMNS = (
+    "sample_id",
+    "source",
+    "task",
+    "status",
+    "reference",
+    "prediction",
+    "output_tokens",
+    "generation_latency_seconds",
+)
+
+
 def balanced_rows(rows: list[dict], limit: int | None = None) -> list[dict]:
     if limit is None or limit <= 0 or limit >= len(rows):
         return list(rows)
@@ -27,6 +39,15 @@ def balanced_rows(rows: list[dict], limit: int | None = None) -> list[dict]:
                 selected.append(groups[task].pop(0))
 
     return selected
+
+
+def select_test_rows(rows: list[dict], max_test_rows: int | None = None) -> list[dict]:
+    """Select all test rows or a balanced subset when `--max-test-rows` is set."""
+    if max_test_rows is None:
+        return list(rows)
+    if max_test_rows <= 0:
+        raise ValueError("--max-test-rows harus > 0")
+    return balanced_rows(rows, max_test_rows)
 
 
 def prompt_schema(prompt: str):
@@ -390,6 +411,89 @@ def macro_source_task_metrics(generation: dict) -> dict:
     return result
 
 
+def build_prediction_wandb_table(
+    samples_path: Path,
+    wandb_mod: object,
+    columns: tuple[str, ...] = DEFAULT_PREDICTION_TABLE_COLUMNS,
+):
+    """Build a W&B Table from a saved JSONL predictions file when rows exist."""
+    if not samples_path.is_file() or not hasattr(wandb_mod, "Table"):
+        return None
+    table_rows = []
+    for line in samples_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        table_rows.append([item.get(col) for col in columns])
+    if not table_rows:
+        return None
+    return wandb_mod.Table(columns=list(columns), data=table_rows)
+
+
+def build_source_task_wandb_table(metrics: dict, wandb_mod: object):
+    """Build a per-source/task W&B summary Table for interactive bar charts."""
+    by_task = metrics.get("by_source_task") or {}
+    if not by_task or not hasattr(wandb_mod, "Table"):
+        return None
+    columns = [
+        "source_task",
+        "source",
+        "task",
+        "count",
+        "rouge1",
+        "rouge2",
+        "rougeL",
+        "bleu",
+        "bertscore_f1",
+        "json_valid_rate",
+        "prompt_schema_shape_match_rate",
+        "judge_score_mae",
+        "latency_mean",
+        "ttft_mean",
+        "output_tokens_per_second",
+    ]
+    rows = []
+    for key in sorted(by_task):
+        entry = by_task[key]
+        source, _, task = key.partition("/")
+        rows.append([
+            key,
+            source,
+            task or key,
+            entry.get("count"),
+            entry.get("rouge1"),
+            entry.get("rouge2"),
+            entry.get("rougeL"),
+            entry.get("bleu"),
+            entry.get("bertscore_f1"),
+            entry.get("json_valid_rate"),
+            entry.get("prompt_schema_shape_match_rate"),
+            entry.get("judge_score_mae"),
+            (entry.get("latency") or {}).get("mean"),
+            (entry.get("ttft") or {}).get("mean"),
+            entry.get("output_tokens_per_second"),
+        ])
+    return wandb_mod.Table(columns=columns, data=rows)
+
+
+def log_wandb_test_results(
+    run: object,
+    metrics: dict,
+    predictions_path: Path,
+    wandb_mod: object,
+) -> None:
+    """Log flattened held-out test scalars and interactive W&B Tables."""
+    payload = {"test/" + key: value for key, value in flatten_metrics(metrics).items()}
+    summary_table = build_source_task_wandb_table(metrics, wandb_mod)
+    if summary_table is not None:
+        payload["test/summary_by_task"] = summary_table
+    samples_table = build_prediction_wandb_table(predictions_path, wandb_mod)
+    if samples_table is not None:
+        payload["test/samples"] = samples_table
+    if payload:
+        run.log(payload)
+
+
 def main() -> None:
     try:
         from .config import ContentExpertConfig, HARDWARE_PROFILES, configure_wandb_env, setup_cuda_and_precision
@@ -410,16 +514,23 @@ def main() -> None:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--profile", choices=tuple(HARDWARE_PROFILES), default="b300")
     parser.add_argument("--generation-samples", type=int, default=0)
+    parser.add_argument("--max-test-rows", type=int, default=None)
+    parser.add_argument("--filter-overlong", action="store_true")
     parser.add_argument("--max-new-tokens", type=int, default=None)
     parser.add_argument("--skip-bertscore", action="store_true")
     parser.add_argument("--max-length", type=int, default=None)
+    parser.add_argument("--run-name", default="sft-mixed-heldout-test")
     parser.add_argument("--wandb-project", default=None)
+    parser.add_argument("--wandb-entity", default=None)
     args = parser.parse_args()
+
+    if args.filter_overlong and args.max_test_rows is None:
+        raise ValueError("--filter-overlong hanya boleh dipakai bersama --max-test-rows")
 
     cfg = ContentExpertConfig(profile=args.profile)
     if args.max_length is not None:
         cfg.max_seq_length = args.max_length
-    configure_wandb_env(cfg, cli_project=args.wandb_project)
+    configure_wandb_env(cfg, cli_project=args.wandb_project, cli_entity=args.wandb_entity)
 
     import unsloth  # noqa: F401
     import torch
@@ -450,9 +561,15 @@ def main() -> None:
     if sha256_file(test_path) != manifest.get("split_sha256", {}).get("test"):
         raise ValueError("Checksum test berbeda dari manifest")
 
-    rows = read_jsonl(test_path)
+    rows = select_test_rows(read_jsonl(test_path), args.max_test_rows)
     dataset = Dataset.from_list(
-        make_examples(rows, tokenizer, cfg.max_seq_length, cfg.skip_synthetic_initial)
+        make_examples(
+            rows,
+            tokenizer,
+            cfg.max_seq_length,
+            cfg.skip_synthetic_initial,
+            filter_overlong=args.filter_overlong,
+        )
     )
 
     trainer = SFTTrainer(
@@ -500,6 +617,7 @@ def main() -> None:
         **generation,
         "test_records": len(rows),
         "test_targets": len(dataset),
+        **({"max_test_rows": args.max_test_rows} if args.max_test_rows is not None else {}),
         "test_split_sha256": manifest["split_sha256"]["test"],
         "input_sha256": manifest.get("input_sha256", {}),
         "predictions_file": "held_out_test_predictions.jsonl",
@@ -510,11 +628,11 @@ def main() -> None:
     run = wandb.init(
         entity=cfg.wandb_entity,
         project=cfg.wandb_project,
-        name="sft-mixed-heldout-test",
+        name=args.run_name,
         job_type="heldout-test",
         dir=str(output),
     )
-    run.log({"test/" + key: value for key, value in flatten_metrics(metrics).items()})
+    log_wandb_test_results(run, metrics, output / "held_out_test_predictions.jsonl", wandb)
     run.finish()
 
     print("Held-out test:", json.dumps(metrics, indent=2))
