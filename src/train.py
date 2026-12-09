@@ -342,7 +342,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--final-weights", action="store_true")
     parser.add_argument("--smoke-filter-overlong", action="store_true")
     parser.add_argument("--allow-torch-attention", action="store_true")
-    parser.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="online")
     parser.add_argument("--wandb-project", default=None)
     parser.add_argument("--wandb-entity", default=None)
     parser.add_argument("--resume", action="store_true")
@@ -353,20 +352,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rclone-log-interval", type=int, default=180)
     parser.add_argument("--hf-mirror-repos", nargs="*", default=[])
     parser.add_argument("--drive-mirror-dirs", nargs="*", default=[])
-    parser.add_argument("--enable-wandb-ckpt-artifact", action="store_true")
-    parser.add_argument("--disable-wandb-ckpt-artifact", action="store_true")
     parser.add_argument("--log-file", default=None)
     parser.add_argument("--log-mirror-paths", nargs="*", default=[])
     return parser
-
-
-def resolve_wandb_ckpt_artifact(args: argparse.Namespace) -> bool:
-    """Enable W&B checkpoint artifacts automatically in online mode unless explicitly disabled."""
-    if args.wandb_mode != "online" or args.disable_wandb_ckpt_artifact:
-        return False
-    if args.enable_wandb_ckpt_artifact:
-        return True
-    return os.environ.get("ENABLE_WANDB_CKPT_ARTIFACT", "1").strip() != "0"
 
 
 def main() -> None:
@@ -377,10 +365,20 @@ def main() -> None:
     if args.smoke_filter_overlong and not args.smoke_test:
         raise ValueError("--smoke-filter-overlong hanya boleh dipakai bersama --smoke-test")
 
-    os.environ.setdefault("WANDB_BASE_URL", "https://api.forge.coreweave.com")
-    os.environ.setdefault("WANDB_ENTITY", "nevadakenzie-brawijaya-university")
-    os.environ.setdefault("WANDB_PROJECT", "aitf-sr5-sft")
-    os.environ["WANDB_MODE"] = args.wandb_mode
+    cfg = ContentExpertConfig(profile=args.profile, smoke_test=args.smoke_test)
+    if args.wandb_project:
+        cfg.wandb_project = args.wandb_project
+    elif (env_project := os.environ.get("WANDB_PROJECT")):
+        if not (args.smoke_test and env_project == "aitf-sr5-sft"):
+            cfg.wandb_project = env_project
+    if args.wandb_entity:
+        cfg.wandb_entity = args.wandb_entity
+    elif os.environ.get("WANDB_ENTITY"):
+        cfg.wandb_entity = os.environ["WANDB_ENTITY"]
+    os.environ.setdefault("WANDB_BASE_URL", cfg.wandb_base_url)
+    os.environ["WANDB_ENTITY"] = cfg.wandb_entity
+    os.environ["WANDB_PROJECT"] = cfg.wandb_project
+    os.environ["WANDB_MODE"] = cfg.wandb_mode
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
     # Unsloth must load before transformers, trl, and peft.
@@ -390,18 +388,6 @@ def main() -> None:
     from datasets import Dataset
     from trl import SFTConfig, SFTTrainer
     from transformers.trainer_utils import get_last_checkpoint
-
-    cfg = ContentExpertConfig(profile=args.profile, smoke_test=args.smoke_test)
-    if args.wandb_project:
-        cfg.wandb_project = args.wandb_project
-    elif os.environ.get("WANDB_PROJECT"):
-        cfg.wandb_project = os.environ["WANDB_PROJECT"]
-    if args.wandb_entity:
-        cfg.wandb_entity = args.wandb_entity
-    elif os.environ.get("WANDB_ENTITY"):
-        cfg.wandb_entity = os.environ["WANDB_ENTITY"]
-    os.environ["WANDB_ENTITY"] = cfg.wandb_entity
-    os.environ["WANDB_PROJECT"] = cfg.wandb_project
 
     if args.model:
         cfg.model_id = args.model
@@ -633,7 +619,7 @@ def main() -> None:
             load_best_model_at_end=not args.final_weights,
             metric_for_best_model="eval_loss",
             greater_is_better=False,
-            report_to="wandb" if (args.wandb_mode != "disabled" and not args.pretokenize_only) else "none",
+            report_to="none" if args.pretokenize_only else "wandb",
             seed=cfg.seed,
             data_seed=cfg.seed,
         ),
@@ -712,7 +698,7 @@ def main() -> None:
         },
     )
 
-    enable_wandb_ckpt = resolve_wandb_ckpt_artifact(args)
+    enable_wandb_ckpt = cfg.enable_wandb_ckpt_artifact
     log_file = Path(args.log_file).expanduser().resolve() if args.log_file else None
     trainer.add_callback(
         make_mirror_callback(
