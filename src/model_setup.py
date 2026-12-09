@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 
 try:
-    from .config import ContentExpertConfig
+    from .config import ContentExpertConfig, resolve_hf_token
 except ImportError:
-    from config import ContentExpertConfig
+    from config import ContentExpertConfig, resolve_hf_token
 
 
 def load_model_and_tokenizer(
@@ -23,6 +23,7 @@ def load_model_and_tokenizer(
     model_source = adapter_path if adapter_path else cfg.model_id
     gc_mode = bool(cfg.use_gradient_checkpointing)
 
+    hf_token = resolve_hf_token()
     model, processor = FastModel.from_pretrained(
         model_name=model_source,
         max_seq_length=cfg.max_seq_length,
@@ -32,6 +33,7 @@ def load_model_and_tokenizer(
         full_finetuning=False,
         use_gradient_checkpointing=gc_mode,
         random_state=cfg.seed,
+        **({"token": hf_token} if hf_token else {}),
     )
 
     tok = processor.tokenizer if hasattr(processor, "tokenizer") else processor
