@@ -271,8 +271,9 @@ def upload_checkpoint_hf(
     best_metric: float | None = None,
     keep_limit: int = 5,
     token: str | None = None,
+    work_dir: Path | None = None,
 ) -> str:
-    from huggingface_hub import CommitOperationDelete, HfApi
+    from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
 
     api = HfApi(token=resolve_hf_token(token))
     api.create_repo(repo_id=repo_id, repo_type="model", private=True, exist_ok=True)
@@ -304,30 +305,95 @@ def upload_checkpoint_hf(
         "retained_steps": sorted(keep),
         "updated_at": int(time.time()),
     }
-    api.upload_file(
-        path_or_fileobj=json.dumps(manifest, indent=2).encode("utf-8"),
-        path_in_repo=f"{prefix}/MANIFEST.json",
-        repo_id=repo_id,
-        repo_type="model",
-        commit_message=f"Update manifest at step {step}",
-    )
+    metadata_ops: list[object] = [
+        CommitOperationAdd(
+            path_in_repo=f"{prefix}/MANIFEST.json",
+            path_or_fileobj=json.dumps(manifest, indent=2).encode("utf-8"),
+        )
+    ]
+    run_id_file = (work_dir / "wandb_run_id.txt") if work_dir else None
+    if run_id_file and run_id_file.is_file():
+        metadata_ops.append(
+            CommitOperationAdd(
+                path_in_repo=f"runs/{run_name}/wandb_run_id.txt",
+                path_or_fileobj=run_id_file.read_bytes(),
+            )
+        )
 
     to_delete = [
         CommitOperationDelete(path_in_repo=f"{prefix}/checkpoint-{old_step}/")
         for old_step in remote_steps
         if old_step not in keep
     ]
-    if to_delete:
+    try:
+        api.create_commit(
+            repo_id=repo_id,
+            repo_type="model",
+            operations=[*metadata_ops, *to_delete],
+            commit_message=f"Update manifest & prune at step {step}",
+        )
+    except Exception as exc:
+        if not to_delete:
+            raise
+        print(f"[HF_PRUNE_WARN] {repo_id}: {exc}", flush=True)
+        api.create_commit(
+            repo_id=repo_id,
+            repo_type="model",
+            operations=metadata_ops,
+            commit_message=f"Update manifest at step {step}",
+        )
+    return f"repo={repo_id}/{path_in_repo} files={len(remote_steps[step])} retained={sorted(keep)}"
+
+
+def hf_has_checkpoints(hf_repos: list[str], run_name: str, token: str | None = None) -> bool:
+    """Return True if any HF mirror repo has at least one verified checkpoint for `run_name`."""
+    resolved = resolve_hf_token(token)
+    if not resolved or not hf_repos or not run_name:
+        return False
+    try:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=resolved)
+        prefix = _hf_repo_prefix(run_name)
+        return any(bool(_hf_list_steps(api, repo_id, prefix)) for repo_id in hf_repos)
+    except Exception:
+        return False
+
+
+def hf_restore_wandb_run_id(
+    hf_repos: list[str],
+    run_name: str,
+    work_dir: Path,
+    token: str | None = None,
+) -> bool:
+    """Restore `wandb_run_id.txt` from an HF mirror repo when missing locally."""
+    local_file = work_dir / "wandb_run_id.txt"
+    if local_file.is_file():
+        return True
+    resolved = resolve_hf_token(token)
+    if not resolved or not hf_repos or not run_name:
+        return False
+    try:
+        from huggingface_hub import hf_hub_download
+    except Exception:
+        return False
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    for repo_id in hf_repos:
         try:
-            api.create_commit(
+            cached = hf_hub_download(
                 repo_id=repo_id,
                 repo_type="model",
-                operations=to_delete,
-                commit_message=f"Prune checkpoints before step {step}",
+                filename=f"runs/{run_name}/wandb_run_id.txt",
+                token=resolved,
             )
-        except Exception as exc:
-            print(f"[HF_PRUNE_WARN] {repo_id}: {exc}", flush=True)
-    return f"repo={repo_id}/{path_in_repo} files={len(remote_steps[step])} retained={sorted(keep)}"
+            text = Path(cached).read_text(encoding="utf-8").strip()
+            if text:
+                local_file.write_text(text, encoding="utf-8")
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def download_checkpoint_hf(
@@ -699,6 +765,7 @@ def make_mirror_callback(
                         best_metric,
                         keep_limit,
                         hf_token,
+                        work_dir,
                     )
 
                 for idx, d_root in enumerate(drive_roots, 1):
