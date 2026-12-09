@@ -75,12 +75,65 @@ def load_dotenv_if_present(repo_root: Path) -> None:
             os.environ[key] = value
 
 
+def _supports_batched_tokenizer(tokenizer) -> bool:
+    return callable(tokenizer) and hasattr(tokenizer, "batch_encode_plus")
+
+
+def _batch_token_lengths(
+    tokenizer,
+    message_lists: list[list[dict]],
+    template: str | None,
+    enable_thinking: bool | None,
+) -> list[int]:
+    if not message_lists:
+        return []
+    kwargs = {"tokenize": False, "add_generation_prompt": False}
+    if template is not None:
+        kwargs["chat_template"] = template
+    if enable_thinking is not None:
+        kwargs["enable_thinking"] = enable_thinking
+
+    if _supports_batched_tokenizer(tokenizer):
+        texts = [tokenizer.apply_chat_template(msgs, **kwargs) for msgs in message_lists]
+        encoded = tokenizer(texts, add_special_tokens=False)["input_ids"]
+        return [len(ids) for ids in encoded]
+
+    kwargs["tokenize"] = True
+    lengths = []
+    for msgs in message_lists:
+        out = tokenizer.apply_chat_template(msgs, **kwargs)
+        ids = out["input_ids"] if hasattr(out, "keys") else out
+        lengths.append(len(ids))
+    return lengths
+
+
+def _pin_nothink_chat_template(tokenizer) -> tuple[str | None, bool]:
+    """Use TRL's matching no-think Qwen3.5 template during tokenization so Unsloth batches all rows."""
+    orig_template = getattr(tokenizer, "chat_template", None)
+    try:
+        from trl import chat_template_utils as ctu
+    except Exception:
+        return orig_template, False
+
+    think_tmpl = getattr(ctu, "qwen3_5_think_chat_template", None)
+    nothink_tmpl = getattr(ctu, "qwen3_5_nothink_chat_template", None)
+    nothink_train_tmpl = getattr(ctu, "qwen3_5_nothink_training_chat_template", None)
+    if orig_template and think_tmpl and nothink_tmpl and orig_template == think_tmpl:
+        tokenizer.chat_template = nothink_tmpl
+        return orig_template, True
+    if orig_template and orig_template in (nothink_tmpl, nothink_train_tmpl):
+        return orig_template, True
+    return orig_template, False
+
+
 def iter_examples(
     rows: list[dict],
     tokenizer,
     max_length: int,
     skip_synthetic_initial: bool = True,
     filter_overlong: bool = False,
+    include_thinking_kwargs: bool = True,
+    batch_size: int = 256,
 ):
     """Expand each assistant turn into a prompt/completion example for TRL assistant-only loss."""
     from trl.chat_template_utils import get_training_chat_template, has_generation_markers
@@ -89,88 +142,93 @@ def iter_examples(
     if not has_generation_markers(training_template or tokenizer.chat_template):
         raise ValueError("Template tokenizer tidak mendukung assistant-only mask TRL")
 
+    active_template = training_template or tokenizer.chat_template
+    enable_thinking = False if include_thinking_kwargs else None
+
     count = 0
     longest = 0
     skipped_overlong = 0
 
-    for row in rows:
-        messages = row["messages"]
-        meta = row.get("metadata", {})
-        long_window = bool(meta.get("long_context_window"))
-        long_full = bool(meta.get("long_context_generation")) and not long_window
+    for offset in range(0, len(rows), batch_size):
+        chunk = rows[offset : offset + batch_size]
+        audited_list = []
+        chunk_meta = []
+        for row in chunk:
+            messages = row["messages"]
+            meta = row.get("metadata", {})
+            long_window = bool(meta.get("long_context_window"))
+            long_full = bool(meta.get("long_context_generation")) and not long_window
+            audited_list.append(messages[:21] if long_full else messages)
+            chunk_meta.append((row, messages, long_window, long_full))
 
-        audited = messages[:21] if long_full else messages
+        audited_lengths = _batch_token_lengths(tokenizer, audited_list, active_template, enable_thinking)
 
-        encoded = tokenizer.apply_chat_template(
-            audited,
-            tokenize=True,
-            add_generation_prompt=False,
-            enable_thinking=False,
-            chat_template=training_template or tokenizer.chat_template,
-        )
-        ids = encoded["input_ids"] if hasattr(encoded, "keys") else encoded
-        length = len(ids)
-
-        if length > max_length:
-            if filter_overlong:
-                skipped_overlong += 1
-                continue
-            raise ValueError(
-                f"Record {row.get('sample_id')} memiliki {length} token > {max_length}; jangan potong diam-diam"
-            )
-        longest = max(longest, length)
-
-        for i, message in enumerate(messages):
-            if message["role"] != "assistant":
-                continue
-
-            if long_window and i != len(messages) - 1:
-                continue
-
-            prompt = messages[:i]
-            if long_full and i > 20:
-                current_user = messages[i - 1]
-                if not current_user["content"].startswith("[KONTEKS LAMA]\n"):
-                    raise ValueError(
-                        f"Turn panjang {i // 2} tidak memuat konteks inline: {row.get('sample_id')}"
-                    )
-                prompt = [messages[0], current_user]
-
-                compact_ids = tokenizer.apply_chat_template(
-                    prompt + [message],
-                    tokenize=True,
-                    add_generation_prompt=False,
-                    enable_thinking=False,
-                    chat_template=training_template or tokenizer.chat_template,
+        kept_rows = []
+        compact_convs = []
+        for (row, messages, long_window, long_full), length in zip(chunk_meta, audited_lengths):
+            if length > max_length:
+                if filter_overlong:
+                    skipped_overlong += 1
+                    continue
+                raise ValueError(
+                    f"Record {row.get('sample_id')} memiliki {length} token > {max_length}; jangan potong diam-diam"
                 )
-                compact_input_ids = (
-                    compact_ids["input_ids"]
-                    if hasattr(compact_ids, "keys")
-                    else compact_ids
-                )
-                if len(compact_input_ids) > max_length:
-                    if filter_overlong:
-                        skipped_overlong += 1
-                        break
-                    raise ValueError(
-                        f"Konteks inline {row.get('sample_id')} turn {i // 2} "
-                        f"memiliki {len(compact_input_ids)} token > {max_length}"
-                    )
+            longest = max(longest, length)
 
-            if (
-                i == 2
-                and skip_synthetic_initial
-                and row.get("_mix", {}).get("origin") == "synthetic"
-                and row["_mix"].get("source_first_assistant_matches")
-            ):
-                continue
+            compact_indices = {}
+            if long_full:
+                for i, message in enumerate(messages):
+                    if message["role"] != "assistant" or i <= 20:
+                        continue
+                    current_user = messages[i - 1]
+                    if not current_user["content"].startswith("[KONTEKS LAMA]\n"):
+                        raise ValueError(
+                            f"Turn panjang {i // 2} tidak memuat konteks inline: {row.get('sample_id')}"
+                        )
+                    compact_indices[i] = len(compact_convs)
+                    compact_convs.append([messages[0], current_user, message])
+            kept_rows.append((row, messages, long_window, long_full, compact_indices))
 
-            count += 1
-            yield {
-                "prompt": prompt,
-                "completion": [message],
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
+        compact_lengths = _batch_token_lengths(tokenizer, compact_convs, active_template, enable_thinking)
+
+        for row, messages, long_window, long_full, compact_indices in kept_rows:
+            for i, message in enumerate(messages):
+                if message["role"] != "assistant":
+                    continue
+
+                if long_window and i != len(messages) - 1:
+                    continue
+
+                prompt = messages[:i]
+                if long_full and i > 20:
+                    current_user = messages[i - 1]
+                    prompt = [messages[0], current_user]
+                    compact_len = compact_lengths[compact_indices[i]]
+                    if compact_len > max_length:
+                        if filter_overlong:
+                            skipped_overlong += 1
+                            break
+                        raise ValueError(
+                            f"Konteks inline {row.get('sample_id')} turn {i // 2} "
+                            f"memiliki {compact_len} token > {max_length}"
+                        )
+
+                if (
+                    i == 2
+                    and skip_synthetic_initial
+                    and row.get("_mix", {}).get("origin") == "synthetic"
+                    and row["_mix"].get("source_first_assistant_matches")
+                ):
+                    continue
+
+                count += 1
+                example = {
+                    "prompt": prompt,
+                    "completion": [message],
+                }
+                if include_thinking_kwargs:
+                    example["chat_template_kwargs"] = {"enable_thinking": False}
+                yield example
 
     if not count:
         raise ValueError("Tidak ada target assistant")
@@ -187,6 +245,7 @@ def make_examples(
     max_length: int,
     skip_synthetic_initial: bool = True,
     filter_overlong: bool = False,
+    include_thinking_kwargs: bool = True,
 ) -> list[dict]:
     return list(
         iter_examples(
@@ -195,6 +254,7 @@ def make_examples(
             max_length,
             skip_synthetic_initial=skip_synthetic_initial,
             filter_overlong=filter_overlong,
+            include_thinking_kwargs=include_thinking_kwargs,
         )
     )
 
@@ -206,6 +266,7 @@ def make_arrow_dataset(
     skip_synthetic_initial: bool,
     cache_dir: Path,
     filter_overlong: bool = False,
+    include_thinking_kwargs: bool = True,
 ):
     from datasets import Dataset
 
@@ -217,6 +278,7 @@ def make_arrow_dataset(
             max_length,
             skip_synthetic_initial=skip_synthetic_initial,
             filter_overlong=filter_overlong,
+            include_thinking_kwargs=include_thinking_kwargs,
         ),
         cache_dir=str(cache_dir),
         keep_in_memory=False,
@@ -224,7 +286,7 @@ def make_arrow_dataset(
     )
 
 
-def cached_trainer_class(base_class, cache_root: Path, cache_key: str, shard_size: int = 1000):
+def cached_trainer_class(base_class, cache_root: Path, cache_key: str, shard_size: int = 50_000):
     from datasets import concatenate_datasets, load_from_disk
 
     class CachedSFTTrainer(base_class):
@@ -508,147 +570,154 @@ def main() -> None:
         else:
             print("FLA dispatch:", implementation_module)
 
-    source_sha256 = args.cache_source_sha256 or sha256_file(Path(__file__))
-    _, cache_key = compute_cache_identity(
-        expected_hashes=expected_hashes,
-        cfg=cfg,
-        chat_template=tokenizer.chat_template,
-        train_limit=train_limit,
-        validation_limit=validation_limit,
-        source_sha256=source_sha256,
-    )
-    cache_root = prepared / "tokenized_cache"
-    cache_dir = cache_root / cache_key
-    arrow_tmp_root = prepared / ".arrow_build"
-
-    val_rows: list[dict] = []
-    train_cached_count = is_cache_complete(cache_dir / "train")
-    val_cached_count = is_cache_complete(cache_dir / "eval")
-    if train_cached_count is not None and val_cached_count is not None:
-        placeholder_messages = [
-            {"role": "user", "content": "cached dataset placeholder"},
-            {"role": "assistant", "content": "cached dataset placeholder"},
-        ]
-        train_ds = Dataset.from_dict({"messages": [placeholder_messages] * train_cached_count})
-        val_ds = Dataset.from_dict({"messages": [placeholder_messages] * val_cached_count})
-        print(
-            f"Reuse cache terverifikasi: train={train_cached_count}, eval={val_cached_count}; "
-            "skip pembacaan ulang JSONL & tokenisasi.",
-            flush=True,
+    orig_chat_template, nothink_pinned = _pin_nothink_chat_template(tokenizer)
+    try:
+        source_sha256 = args.cache_source_sha256 or sha256_file(Path(__file__))
+        _, cache_key = compute_cache_identity(
+            expected_hashes=expected_hashes,
+            cfg=cfg,
+            chat_template=tokenizer.chat_template,
+            train_limit=train_limit,
+            validation_limit=validation_limit,
+            source_sha256=source_sha256,
         )
-    elif args.resume and (cache_dir / "train").is_dir() and (cache_dir / "eval").is_dir():
-        train_count = cached_dataset_length(cache_dir / "train")
-        val_count = cached_dataset_length(cache_dir / "eval")
-        placeholder_messages = [
-            {"role": "user", "content": "cached dataset placeholder"},
-            {"role": "assistant", "content": "cached dataset placeholder"},
-        ]
-        train_ds = Dataset.from_dict({"messages": [placeholder_messages] * train_count})
-        val_ds = Dataset.from_dict({"messages": [placeholder_messages] * val_count})
-        print(f"Resume cache: train={train_count}, eval={val_count}; tidak membuat split/tokenisasi ulang.", flush=True)
-    else:
-        train_rows = read_jsonl(prepared / split_files.get("train", "train_conversations.jsonl.gz"))
-        val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
-        train_rng = random.Random(cfg.seed)
-        validation_rng = random.Random(cfg.validation_seed)
-        train_rng.shuffle(train_rows)
-        validation_rng.shuffle(val_rows)
-        if train_limit:
-            train_rows = balanced_by_task(train_rows, train_limit)
-        val_rows = balanced_by_task(val_rows, validation_limit)
+        cache_root = prepared / "tokenized_cache"
+        cache_dir = cache_root / cache_key
+        arrow_tmp_root = prepared / ".arrow_build"
 
-        filter_overlong = bool(args.smoke_filter_overlong or args.smoke_test)
-        train_ds = make_arrow_dataset(
-            train_rows,
-            tokenizer,
-            cfg.max_seq_length,
-            cfg.skip_synthetic_initial,
-            arrow_tmp_root / uuid.uuid4().hex,
-            filter_overlong=filter_overlong,
+        val_rows: list[dict] = []
+        train_cached_count = is_cache_complete(cache_dir / "train")
+        val_cached_count = is_cache_complete(cache_dir / "eval")
+        if train_cached_count is not None and val_cached_count is not None:
+            placeholder_messages = [
+                {"role": "user", "content": "cached dataset placeholder"},
+                {"role": "assistant", "content": "cached dataset placeholder"},
+            ]
+            train_ds = Dataset.from_dict({"messages": [placeholder_messages] * train_cached_count})
+            val_ds = Dataset.from_dict({"messages": [placeholder_messages] * val_cached_count})
+            print(
+                f"Reuse cache terverifikasi: train={train_cached_count}, eval={val_cached_count}; "
+                "skip pembacaan ulang JSONL & tokenisasi.",
+                flush=True,
+            )
+        elif args.resume and (cache_dir / "train").is_dir() and (cache_dir / "eval").is_dir():
+            train_count = cached_dataset_length(cache_dir / "train")
+            val_count = cached_dataset_length(cache_dir / "eval")
+            placeholder_messages = [
+                {"role": "user", "content": "cached dataset placeholder"},
+                {"role": "assistant", "content": "cached dataset placeholder"},
+            ]
+            train_ds = Dataset.from_dict({"messages": [placeholder_messages] * train_count})
+            val_ds = Dataset.from_dict({"messages": [placeholder_messages] * val_count})
+            print(f"Resume cache: train={train_count}, eval={val_count}; tidak membuat split/tokenisasi ulang.", flush=True)
+        else:
+            train_rows = read_jsonl(prepared / split_files.get("train", "train_conversations.jsonl.gz"))
+            val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
+            train_rng = random.Random(cfg.seed)
+            validation_rng = random.Random(cfg.validation_seed)
+            train_rng.shuffle(train_rows)
+            validation_rng.shuffle(val_rows)
+            if train_limit:
+                train_rows = balanced_by_task(train_rows, train_limit)
+            val_rows = balanced_by_task(val_rows, validation_limit)
+
+            filter_overlong = bool(args.smoke_filter_overlong or args.smoke_test)
+            train_ds = make_arrow_dataset(
+                train_rows,
+                tokenizer,
+                cfg.max_seq_length,
+                cfg.skip_synthetic_initial,
+                arrow_tmp_root / uuid.uuid4().hex,
+                filter_overlong=filter_overlong,
+                include_thinking_kwargs=not nothink_pinned,
+            )
+            val_ds = make_arrow_dataset(
+                val_rows,
+                tokenizer,
+                cfg.max_seq_length,
+                cfg.skip_synthetic_initial,
+                arrow_tmp_root / uuid.uuid4().hex,
+                filter_overlong=filter_overlong,
+                include_thinking_kwargs=not nothink_pinned,
+            )
+            print(f"Train targets: {len(train_ds)} | validation targets: {len(val_ds)}")
+            del train_rows
+            gc.collect()
+
+        if not val_rows and not args.skip_generation_eval and not args.pretokenize_only:
+            val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
+            validation_rng = random.Random(cfg.validation_seed)
+            validation_rng.shuffle(val_rows)
+            val_rows = balanced_by_task(val_rows, validation_limit)
+
+        rclone_dest = (args.rclone_dest or os.environ.get("RCLONE_REMOTE_DEST") or "").strip() or None
+        if rclone_dest:
+            ok_rc, rc_msg = rclone_check_remote(rclone_dest)
+            print(f"[RCLONE] {rc_msg}", flush=True)
+            if not ok_rc:
+                print("[RCLONE_WARN] Remote belum bisa diakses; sync rclone mungkin gagal sampai konfigurasi selesai.", flush=True)
+        else:
+            print("[RCLONE_SKIP] RCLONE_REMOTE_DEST belum diset; checkpoint hanya disimpan lokal.", flush=True)
+
+        trainer_ckpt_dir = (
+            Path(args.local_ckpt_dir).expanduser().resolve()
+            if args.local_ckpt_dir
+            else Path(cfg.ckpt_dir)
         )
-        val_ds = make_arrow_dataset(
-            val_rows,
-            tokenizer,
-            cfg.max_seq_length,
-            cfg.skip_synthetic_initial,
-            arrow_tmp_root / uuid.uuid4().hex,
-            filter_overlong=filter_overlong,
+        trainer_ckpt_dir.mkdir(parents=True, exist_ok=True)
+        drive_mirror_roots = []
+        for candidate in [Path(cfg.ckpt_dir), *(Path(d).expanduser().resolve() for d in args.drive_mirror_dirs)]:
+            if candidate != trainer_ckpt_dir and candidate not in drive_mirror_roots:
+                drive_mirror_roots.append(candidate)
+
+        Trainer = cached_trainer_class(SFTTrainer, cache_root, cache_key)
+        trainer = Trainer(
+            model=model,
+            processing_class=tokenizer,
+            train_dataset=train_ds,
+            eval_dataset=val_ds,
+            args=SFTConfig(
+                output_dir=str(trainer_ckpt_dir),
+                run_name=cfg.run_name,
+                assistant_only_loss=True,
+                completion_only_loss=True,
+                max_length=cfg.max_seq_length,
+                dataset_num_proc=cfg.dataset_num_proc,
+                dataloader_num_workers=cfg.dataloader_num_workers,
+                dataloader_pin_memory=cfg.dataloader_pin_memory,
+                packing=False,
+                num_train_epochs=cfg.epochs,
+                max_steps=cfg.max_steps,
+                per_device_train_batch_size=cfg.micro_bs,
+                per_device_eval_batch_size=cfg.eval_bs,
+                gradient_accumulation_steps=cfg.grad_acc,
+                learning_rate=cfg.lr,
+                lr_scheduler_type="cosine_with_min_lr",
+                lr_scheduler_kwargs={"min_lr_rate": cfg.min_lr_rate},
+                warmup_ratio=cfg.warmup_ratio,
+                optim=cfg.optim,
+                weight_decay=0.01,
+                max_grad_norm=1.0,
+                neftune_noise_alpha=cfg.neftune_noise_alpha,
+                bf16=use_bf16,
+                fp16=not use_bf16,
+                logging_steps=cfg.logging_steps,
+                eval_strategy="steps",
+                eval_steps=cfg.eval_save_steps,
+                save_strategy="steps",
+                save_steps=cfg.eval_save_steps,
+                save_total_limit=cfg.save_total_limit,
+                load_best_model_at_end=not args.final_weights,
+                metric_for_best_model="eval_loss",
+                greater_is_better=False,
+                report_to="none" if args.pretokenize_only else "wandb",
+                seed=cfg.seed,
+                data_seed=cfg.seed,
+            ),
         )
-        print(f"Train targets: {len(train_ds)} | validation targets: {len(val_ds)}")
-        del train_rows
-        gc.collect()
-
-    if not val_rows and not args.skip_generation_eval and not args.pretokenize_only:
-        val_rows = read_jsonl(prepared / split_files.get("validation", "validation_conversations.jsonl.gz"))
-        validation_rng = random.Random(cfg.validation_seed)
-        validation_rng.shuffle(val_rows)
-        val_rows = balanced_by_task(val_rows, validation_limit)
-
-    rclone_dest = (args.rclone_dest or os.environ.get("RCLONE_REMOTE_DEST") or "").strip() or None
-    if rclone_dest:
-        ok_rc, rc_msg = rclone_check_remote(rclone_dest)
-        print(f"[RCLONE] {rc_msg}", flush=True)
-        if not ok_rc:
-            print("[RCLONE_WARN] Remote belum bisa diakses; sync rclone mungkin gagal sampai konfigurasi selesai.", flush=True)
-    else:
-        print("[RCLONE_SKIP] RCLONE_REMOTE_DEST belum diset; checkpoint hanya disimpan lokal.", flush=True)
-
-    trainer_ckpt_dir = (
-        Path(args.local_ckpt_dir).expanduser().resolve()
-        if args.local_ckpt_dir
-        else Path(cfg.ckpt_dir)
-    )
-    trainer_ckpt_dir.mkdir(parents=True, exist_ok=True)
-    drive_mirror_roots = []
-    for candidate in [Path(cfg.ckpt_dir), *(Path(d).expanduser().resolve() for d in args.drive_mirror_dirs)]:
-        if candidate != trainer_ckpt_dir and candidate not in drive_mirror_roots:
-            drive_mirror_roots.append(candidate)
-
-    Trainer = cached_trainer_class(SFTTrainer, cache_root, cache_key)
-    trainer = Trainer(
-        model=model,
-        processing_class=tokenizer,
-        train_dataset=train_ds,
-        eval_dataset=val_ds,
-        args=SFTConfig(
-            output_dir=str(trainer_ckpt_dir),
-            run_name=cfg.run_name,
-            assistant_only_loss=True,
-            completion_only_loss=True,
-            max_length=cfg.max_seq_length,
-            dataset_num_proc=cfg.dataset_num_proc,
-            dataloader_num_workers=cfg.dataloader_num_workers,
-            dataloader_pin_memory=cfg.dataloader_pin_memory,
-            packing=False,
-            num_train_epochs=cfg.epochs,
-            max_steps=cfg.max_steps,
-            per_device_train_batch_size=cfg.micro_bs,
-            per_device_eval_batch_size=cfg.eval_bs,
-            gradient_accumulation_steps=cfg.grad_acc,
-            learning_rate=cfg.lr,
-            lr_scheduler_type="cosine_with_min_lr",
-            lr_scheduler_kwargs={"min_lr_rate": cfg.min_lr_rate},
-            warmup_ratio=cfg.warmup_ratio,
-            optim=cfg.optim,
-            weight_decay=0.01,
-            max_grad_norm=1.0,
-            neftune_noise_alpha=cfg.neftune_noise_alpha,
-            bf16=use_bf16,
-            fp16=not use_bf16,
-            logging_steps=cfg.logging_steps,
-            eval_strategy="steps",
-            eval_steps=cfg.eval_save_steps,
-            save_strategy="steps",
-            save_steps=cfg.eval_save_steps,
-            save_total_limit=cfg.save_total_limit,
-            load_best_model_at_end=not args.final_weights,
-            metric_for_best_model="eval_loss",
-            greater_is_better=False,
-            report_to="none" if args.pretokenize_only else "wandb",
-            seed=cfg.seed,
-            data_seed=cfg.seed,
-        ),
-    )
+    finally:
+        if orig_chat_template is not None:
+            tokenizer.chat_template = orig_chat_template
 
     shutil.rmtree(arrow_tmp_root, ignore_errors=True)
 
