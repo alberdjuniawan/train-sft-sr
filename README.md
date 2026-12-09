@@ -16,7 +16,7 @@ Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/fina
 train-sft-sr/
 ├── .env.example                 # Template token HF, W&B, dan RCLONE_REMOTE_DEST
 ├── .gitignore                   # Abaikan data/raw/*.jsonl*, data/prepared/*.jsonl.gz, tokenized_cache/, .arrow_build/, outputs/, logs/, wandb*/, .env
-├── requirements.txt             # Dependensi HPC (unsloth, fla, transformers 5.18, trl 1.14.1, peft, wandb, dll.)
+├── requirements.txt             # Dependensi HPC (unsloth-zoo, fla, transformers 5.18, trl 1.14.1, peft, wandb, dll.; unsloth >= 2026.12.5 via create_venv_hpc.sh)
 ├── data/
 │   ├── raw/                     # Dataset mentah lokal (di-ignore Git): all.jsonl & sft_final_tim5_emosiConv_clean.jsonl
 │   └── prepared/                # Hasil prepare deterministik 94/3/3 + manifest.json + token_count_report.json
@@ -430,7 +430,9 @@ rm -f .env .rclone.conf
 
 ## 8. Troubleshooting Singkat
 
+- **`ModuleNotFoundError: No module named 'huggingface_hub'` saat memanggil `hf_data_sync.py`:** Terjadi jika memakai `python3` sistem sebelum `.venv` dibuat/diaktifkan. Buat `.venv` lebih dahulu lewat `bash scripts/create_venv_hpc.sh`, lalu jalankan memakai `.venv/bin/python src/hf_data_sync.py download ...` (atau langsung jalankan `bash scripts/run_b300.sh` yang mengunduh dataset otomatis).
+- **`[WARN/MISSING] unsloth: name 'auto_docstring' is not defined`:** Terjadi bila resolver PyPI men-downgrade `unsloth` ke rilis `2025.x` karena batas metadata terhadap `torch 2.15`, `transformers 5.18.0`, atau `datasets 5.x`. Pastikan memakai `requirements.txt` & `scripts/create_venv_hpc.sh` terbaru, atau perbaiki langsung di `.venv` yang sudah ada dengan `.venv/bin/python -m pip install json5 nest-asyncio structlog tyro` diikuti `.venv/bin/python -m pip install --no-deps --upgrade "unsloth>=2026.12.5" "unsloth-zoo>=2026.12.4"`.
 - **`Run ... sudah berjalan (PID=...)` / `lock ... masih dipegang proses lain`:** `run_b300.sh` memakai `flock` dan file `logs/<run_name>.pid` agar tidak ada dua proses training menimpa checkpoint yang sama. Cek proses aktif dengan `ps -fp $(cat logs/<run_name>.pid)` atau gunakan `--run-name` berbeda untuk eksperimen terpisah.
-- **`ERROR: data/prepared/manifest.json tidak ditemukan`:** Pastikan `HF_PREPARED_REPO` terisi di `.env` (untuk auto-download saat `run_b300.sh`), atau transfer manual folder `data/prepared/` via `rsync` / `src/hf_data_sync.py download`.
+- **`ERROR: data/prepared/manifest.json tidak ditemukan`:** Pastikan `HF_PREPARED_REPO` terisi di `.env` (untuk auto-download saat `run_b300.sh`), atau transfer manual folder `data/prepared/` via `rsync` / `.venv/bin/python src/hf_data_sync.py download`.
 - **OOM saat training / evaluasi:** Turunkan `--micro-bs` sambil menaikkan `--grad-acc` agar `effective batch size` tetap `32` (mis. `bash scripts/run_b300.sh --micro-bs 4 --grad-acc 8`), atau turunkan `--eval-bs 4`.
 - **`FLA` tidak tersedia di GPU uji non-B300:** Gunakan `bash scripts/run_smoke_small_gpu.sh` (sudah menyertakan `--allow-torch-attention`), jangan matikan requirement FLA untuk full training `b300`.
