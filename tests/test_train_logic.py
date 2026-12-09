@@ -240,6 +240,58 @@ class TrainLogicTests(unittest.TestCase):
             self.assertEqual(train.resolve_hf_mirror_repos([]), ["org/repo-a", "org/repo-b"])
             self.assertEqual(train.resolve_hf_mirror_repos(["cli/repo"]), ["cli/repo"])
 
+    def test_pin_nothink_template_and_batched_iter_examples_match_real_tokenizer(self):
+        import gzip
+        import types
+        from unittest import mock
+        from transformers import AutoTokenizer
+
+        hub_dir = Path.home() / ".cache/huggingface/hub/models--aitf-ub-b2-2026--ub-sr-all-cpt"
+        if not hub_dir.is_dir():
+            self.skipTest("Tokenizer Qwen3.5 belum ter-cache lokal.")
+
+        tok = AutoTokenizer.from_pretrained("aitf-ub-b2-2026/ub-sr-all-cpt", local_files_only=True)
+        orig_template = tok.chat_template
+        fake_trl = types.ModuleType("trl")
+        fake_ctu = types.ModuleType("trl.chat_template_utils")
+        fake_ctu.qwen3_5_think_chat_template = orig_template
+        fake_ctu.qwen3_5_nothink_chat_template = orig_template.replace(
+            "enable_thinking is defined and enable_thinking is false",
+            "enable_thinking is not defined or enable_thinking is false",
+        )
+        fake_ctu.get_training_chat_template = lambda t: "{%- generation %}{%- endgeneration %}\n" + t.chat_template
+        fake_ctu.has_generation_markers = lambda tmpl: "{%- generation %}" in (tmpl or "")
+        fake_trl.chat_template_utils = fake_ctu
+
+        rows = []
+        prep_train = Path(__file__).resolve().parents[1] / "data/prepared/train_conversations.jsonl.gz"
+        with gzip.open(prep_train, "rt", encoding="utf-8") as stream:
+            for i, line in enumerate(stream):
+                if i >= 6:
+                    break
+                rows.append(json.loads(line))
+
+        with mock.patch.dict(sys.modules, {"trl": fake_trl, "trl.chat_template_utils": fake_ctu}):
+            saved_orig, pinned = train._pin_nothink_chat_template(tok)
+            self.assertEqual(saved_orig, orig_template)
+            self.assertTrue(pinned)
+            self.assertEqual(tok.chat_template, fake_ctu.qwen3_5_nothink_chat_template)
+
+            examples_batched = train.make_examples(
+                rows, tok, max_length=12288, skip_synthetic_initial=True, include_thinking_kwargs=False
+            )
+            self.assertTrue(all("chat_template_kwargs" not in ex for ex in examples_batched))
+            tok.chat_template = orig_template
+            with mock.patch.object(train, "_supports_batched_tokenizer", return_value=False):
+                examples_serial = train.make_examples(
+                    rows, tok, max_length=12288, skip_synthetic_initial=True, include_thinking_kwargs=True
+                )
+            self.assertEqual(len(examples_batched), len(examples_serial))
+            self.assertEqual(
+                [(ex["prompt"], ex["completion"]) for ex in examples_batched],
+                [(ex["prompt"], ex["completion"]) for ex in examples_serial],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
