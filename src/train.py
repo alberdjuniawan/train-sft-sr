@@ -369,6 +369,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def resolve_hf_mirror_repos(cli_repos: list[str] | None) -> list[str]:
+    """Resolve HF checkpoint mirror repos from CLI args or HF_MIRROR_REPOS env var."""
+    repos = [repo.strip() for repo in (cli_repos or []) if repo.strip()]
+    if repos:
+        return repos
+    return [repo.strip() for repo in os.environ.get("HF_MIRROR_REPOS", "").split() if repo.strip()]
+
+
 def log_validation_generation(generation: dict, samples_path: Path, wandb_mod: object, flatten_fn) -> None:
     """Log flattened validation generation metrics and saved prediction samples table to W&B."""
     flat = {"validation_generation/" + k: v for k, v in flatten_fn(generation).items()}
@@ -722,12 +730,13 @@ def main() -> None:
         os.environ["WANDB_ENTITY"] = resolved_entity
 
     enable_wandb_ckpt = cfg.enable_wandb_ckpt_artifact
+    hf_mirror_repos = resolve_hf_mirror_repos(args.hf_mirror_repos)
     log_file = Path(args.log_file).expanduser().resolve() if args.log_file else None
     trainer.add_callback(
         make_mirror_callback(
             run_name=cfg.run_name,
             drive_roots=drive_mirror_roots,
-            hf_repos=args.hf_mirror_repos,
+            hf_repos=hf_mirror_repos,
             rclone_dest=rclone_dest,
             rclone_bwlimit=args.rclone_bwlimit,
             work_dir=Path(cfg.work_dir),
@@ -743,7 +752,7 @@ def main() -> None:
         staged = stage_latest_checkpoint(
             local_root=trainer_ckpt_dir,
             drive_roots=drive_mirror_roots,
-            hf_repos=args.hf_mirror_repos,
+            hf_repos=hf_mirror_repos,
             rclone_dest=rclone_dest,
             run_name=cfg.run_name,
             wandb_info=(resolved_entity, cfg.wandb_project, run_id)
@@ -820,11 +829,11 @@ def main() -> None:
         )
 
         hf_token = resolve_hf_token()
-        if args.hf_mirror_repos and hf_token:
+        if hf_mirror_repos and hf_token:
             from huggingface_hub import HfApi
 
             api = HfApi(token=hf_token)
-            for repo_id in args.hf_mirror_repos:
+            for repo_id in hf_mirror_repos:
                 try:
                     api.upload_folder(
                         folder_path=str(adapter_dir),
