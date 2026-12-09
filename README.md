@@ -137,11 +137,17 @@ bash scripts/run_smoke_small_gpu.sh
   - Otomatis cek compute capability: jika GPU belum mendukung `BF16` (`SM < 8.0`, mis. T4/V100), otomatis **fallback ke `FP16`**.
   - `--smoke-filter-overlong` aktif hanya saat `--smoke-test` agar sampel panjang `> 4096` dilewati tanpa gagal (sedangkan full run B300 melarang pemotongan/filter).
   - `--allow-torch-attention` aktif pada `run_smoke_small_gpu.sh` sebagai fallback bila `fla` belum tersedia di GPU kecil (sedangkan `b300` mewajibkan FLA).
-- **Kustomisasi jumlah sampel / uji W&B + `rclone` nyata:**
+- **Pengaturan W&B otomatis & fixed online dari `src/config.py`:**
+  - Recording W&B (`wandb_mode="online"`), W&B Checkpoint Artifacts (`enable_wandb_ckpt_artifact=True`), `wandb_base_url`, dan `wandb_entity` sudah dikunci aktif di `src/config.py` tanpa opsi untuk mematikan logging W&B.
+  - Smoke test (`--smoke-test`) otomatis mengirim metrik & artifact ke project `aitf-sr5-sft-smoke`, sedangkan full run & ablasi masuk ke `aitf-sr5-sft`.
+  - Cukup isi `WANDB_API_KEY` di `.env`, lalu jalankan langsung (contoh di GPU kecil atau A100):
   ```bash
-  # Uji smoke sekaligus koneksi nyata ke W&B & Google Drive rclone:
-  WANDB_MODE=online RCLONE_REMOTE_DEST=gdrive:AITF_SMOKE \
-    bash scripts/run_smoke_small_gpu.sh --max-train-records 32 --max-steps 20 --max-length 8192
+  # Smoke test default (otomatis W&B online ke aitf-sr5-sft-smoke):
+  bash scripts/run_smoke_small_gpu.sh
+
+  # Contoh smoke test di GPU A100 sekaligus backup rclone Google Drive:
+  RCLONE_REMOTE_DEST=gdrive:AITF_SMOKE \
+    bash scripts/run_smoke_small_gpu.sh --profile a100
   ```
 
 ---
@@ -170,7 +176,7 @@ bash scripts/run_smoke_small_gpu.sh
      ├─ rclone Drive (jika RCLONE_REMOTE_DEST diisi)
      │    └─ rclone copy (--transfers 8, timeout 300s) -> cek via rclone lsjson
      │    └─ tulis MANIFEST.json + sync log/wandb_run_id.txt -> pangkas remote maks 5
-     ├─ W&B Artifacts (otomatis saat WANDB_MODE=online)
+     ├─ W&B Artifacts (fixed aktif via src/config.py)
      │    └─ upload ckpt-<run_name>-<step> (alias latest, step-N, best) -> cek COMMITTED -> maks 5
      └─ HF Mirror (opsional jika HF_MIRROR_REPOS & HF_TOKEN diisi)
           └─ upload_folder -> cek list_repo_tree -> MANIFEST.json -> pangkas maks 5
@@ -252,7 +258,6 @@ tail -F logs/sft-mixed-tim2-tim5-b300.log
 bash scripts/run_b300.sh --fg
 ```
 - Untuk cek status sync manual via `rclone`: `bash scripts/sync_rclone.sh status` (atau `push` / `pull`).
-- Untuk menonaktifkan upload checkpoint ke W&B Artifacts: set `ENABLE_WANDB_CKPT_ARTIFACT=0` di `.env` atau tambah `--disable-wandb-ckpt-artifact`.
 
 ### Langkah 6: Evaluasi Held-Out Test & Merge 16-bit
 ```bash
