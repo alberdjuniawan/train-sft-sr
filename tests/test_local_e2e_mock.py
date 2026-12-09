@@ -406,11 +406,11 @@ class LocalE2EMockSmokeTests(unittest.TestCase):
                         "--smoke-test",
                         "--max-length", "12288",
                         "--pretokenize-only",
-                        "--wandb-mode", "disabled",
                     ],
                 ):
                     train.main()
 
+                self.assertEqual(len(wandb_events["inits"]), 0)
                 cache_dirs = list((prep / "tokenized_cache").iterdir())
                 self.assertEqual(len(cache_dirs), 1)
                 self.assertTrue((cache_dirs[0] / "train/.complete").is_file())
@@ -431,7 +431,6 @@ class LocalE2EMockSmokeTests(unittest.TestCase):
                         "--max-length", "12288",
                         "--skip-generation-eval",
                         "--rclone-dest", remote_dest,
-                        "--wandb-mode", "online",
                     ],
                 ):
                     train.main()
@@ -439,6 +438,7 @@ class LocalE2EMockSmokeTests(unittest.TestCase):
                 first_run_id = (out_dir / run_name / "wandb_run_id.txt").read_text(encoding="utf-8").strip()
                 self.assertEqual(len(wandb_events["inits"]), 1)
                 self.assertEqual(wandb_events["inits"][0]["id"], first_run_id)
+                self.assertEqual(wandb_events["inits"][0]["project"], "aitf-sr5-sft-smoke")
                 self.assertGreaterEqual(len(wandb_events["artifacts"]), 2)
                 self.assertTrue((fake_drive / "AITF_MOCK_SMOKE" / run_name / "checkpoints/checkpoint-10/trainer_state.json").is_file())
                 self.assertTrue((fake_drive / "AITF_MOCK_SMOKE" / run_name / "best_adapter/adapter_model.safetensors").is_file())
@@ -458,7 +458,6 @@ class LocalE2EMockSmokeTests(unittest.TestCase):
                         "--max-length", "12288",
                         "--skip-generation-eval",
                         "--rclone-dest", remote_dest,
-                        "--wandb-mode", "online",
                         "--resume",
                     ],
                 ):
