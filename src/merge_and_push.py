@@ -22,30 +22,39 @@ def main() -> None:
     load_dotenv_if_present(Path(__file__).resolve().parents[1])
 
     parser = argparse.ArgumentParser(description="Merge LoRA adapter menjadi model 16-bit")
-    parser.add_argument("--adapter", type=Path, required=True)
+    parser.add_argument("--adapter", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--profile", choices=tuple(HARDWARE_PROFILES), default="b300")
     parser.add_argument("--push-repo", default=None, help="Opsional: repo_id HF tujuan")
     parser.add_argument("--private", action="store_true", default=True)
+    parser.add_argument("--public", action="store_true", help="Buat atau ubah repo HF tujuan menjadi public")
+    parser.add_argument("--upload-only", action="store_true", help="Skip merge dan langsung upload --output-dir")
     parser.add_argument("--rclone-dest", default=None)
     parser.add_argument("--run-name", default="merged-model")
     args = parser.parse_args()
 
-    import unsloth  # noqa: F401
-    import torch
-
-    if not torch.cuda.is_available():
-        raise RuntimeError("Merge 16-bit via Unsloth memerlukan GPU CUDA")
-
-    cfg = ContentExpertConfig(profile=args.profile)
-    use_bf16 = setup_cuda_and_precision(cfg.max_vram_gb)
-    model, tokenizer = load_model_and_tokenizer(cfg, use_bf16, adapter_path=str(args.adapter))
-
     out_dir = args.output_dir.expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained_merged(str(out_dir), tokenizer, save_method="merged_16bit")
-    print(f"Merged 16-bit model saved -> {out_dir}")
+    if args.upload_only:
+        if not (out_dir / "config.json").is_file():
+            raise FileNotFoundError(f"Hasil merge lokal belum ditemukan di {out_dir}")
+    else:
+        if not args.adapter:
+            raise ValueError("--adapter wajib diisi kecuali memakai --upload-only")
+        import unsloth  # noqa: F401
+        import torch
 
+        if not torch.cuda.is_available():
+            raise RuntimeError("Merge 16-bit via Unsloth memerlukan GPU CUDA")
+
+        cfg = ContentExpertConfig(profile=args.profile)
+        use_bf16 = setup_cuda_and_precision(cfg.max_vram_gb)
+        model, tokenizer = load_model_and_tokenizer(cfg, use_bf16, adapter_path=str(args.adapter))
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        model.save_pretrained_merged(str(out_dir), tokenizer, save_method="merged_16bit")
+        print(f"Merged 16-bit model saved -> {out_dir}")
+
+    is_private = not args.public
     if args.push_repo:
         from huggingface_hub import HfApi
 
@@ -53,7 +62,16 @@ def main() -> None:
         if not token:
             raise RuntimeError("Login HF (`hf auth login`) atau HF_TOKEN diperlukan untuk push ke Hugging Face")
         api = HfApi(token=token)
-        api.create_repo(repo_id=args.push_repo, repo_type="model", private=args.private, exist_ok=True)
+        api.create_repo(repo_id=args.push_repo, repo_type="model", private=is_private, exist_ok=True)
+        if args.public:
+            try:
+                api.update_repo_settings(repo_id=args.push_repo, private=False, repo_type="model")
+            except Exception as exc:
+                print(
+                    f"[HF_VISIBILITY_WARN] Gagal mengubah {args.push_repo} menjadi public lewat API ({exc}). "
+                    "Ubah ke Public manual via Settings repo di Hugging Face jika masih private.",
+                    flush=True,
+                )
         api.upload_folder(
             folder_path=str(out_dir),
             repo_id=args.push_repo,
