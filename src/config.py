@@ -72,8 +72,12 @@ class ContentExpertConfig:
     validation_seed: int = 43
     model_id: str | None = None
     run_name: str | None = None
+    wandb_base_url: str = "https://api.forge.coreweave.com"
     wandb_project: str = "aitf-sr5-sft"
+    smoke_wandb_project: str = "aitf-sr5-sft-smoke"
     wandb_entity: str = "nevadakenzie-brawijaya-university"
+    wandb_mode: str = "online"
+    enable_wandb_ckpt_artifact: bool = True
     base_work_dir: str = "./outputs/runs"
     max_vram_gb: float | None = None
     max_seq_length: int | None = None
@@ -125,6 +129,8 @@ class ContentExpertConfig:
             )
 
         if self.smoke_test:
+            if self.wandb_project == "aitf-sr5-sft":
+                self.wandb_project = self.smoke_wandb_project
             if self.max_steps == -1:
                 self.max_steps = 10
             if self.profile != "small_gpu":
