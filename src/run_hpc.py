@@ -60,7 +60,6 @@ def call_train(
     rclone_bwlimit: str | None = None,
     hf_mirror_repos: list[str] | None = None,
     log_file: Path | None = None,
-    wandb_mode: str = "online",
     wandb_project: str | None = None,
     wandb_entity: str | None = None,
 ) -> None:
@@ -72,7 +71,6 @@ def call_train(
         "--output-dir", str(output_dir),
         "--profile", profile,
         "--seed", str(seed),
-        "--wandb-mode", wandb_mode,
     ]
     optional = {
         "--model": model,
@@ -163,7 +161,6 @@ def cmd_pretokenize(args: argparse.Namespace) -> None:
         dataset_num_proc=args.dataset_num_proc,
         pretokenize_only=True,
         resume=args.resume,
-        wandb_mode="disabled",
     )
 
 
@@ -182,7 +179,6 @@ def cmd_smoke(args: argparse.Namespace) -> None:
         smoke_filter_overlong=args.filter_overlong,
         allow_torch_attention=args.allow_torch_attention,
         rclone_dest=args.rclone_dest,
-        wandb_mode=args.wandb_mode,
         wandb_project=args.wandb_project,
         wandb_entity=args.wandb_entity,
     )
@@ -241,7 +237,6 @@ def cmd_ablate(args: argparse.Namespace) -> None:
                 max_validation_records=args.validation_records,
                 max_length=args.max_length,
                 final_weights=True,
-                wandb_mode=args.wandb_mode,
                 wandb_project=args.wandb_project,
                 wandb_entity=args.wandb_entity,
             )
@@ -308,7 +303,6 @@ def cmd_train(args: argparse.Namespace) -> None:
         "rclone_bwlimit": args.rclone_bwlimit,
         "hf_mirror_repos": args.hf_mirror_repos,
         "log_file": args.log_file,
-        "wandb_mode": args.wandb_mode,
         "wandb_project": args.wandb_project,
         "wandb_entity": args.wandb_entity,
         "no_gradient_checkpointing": args.no_gradient_checkpointing,
@@ -343,7 +337,6 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         "--adapter", str(args.adapter.expanduser().resolve()),
         "--output-dir", str(args.output_dir.expanduser().resolve()),
         "--profile", args.profile,
-        "--wandb-mode", args.wandb_mode,
     ]
     if args.skip_bertscore:
         command.append("--skip-bertscore")
@@ -416,7 +409,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--filter-overlong", action="store_true", default=True)
     p.add_argument("--allow-torch-attention", action="store_true", default=True)
     p.add_argument("--rclone-dest", default=None)
-    p.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="disabled")
     p.add_argument("--wandb-project", default=None)
     p.add_argument("--wandb-entity", default=None)
     p.set_defaults(func=cmd_smoke)
@@ -435,9 +427,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--grad-acc", type=int, default=1)
     p.add_argument("--max-length", type=int, default=12288)
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="online")
-    p.add_argument("--wandb-project", default="aitf-sr5-sft")
-    p.add_argument("--wandb-entity", default="nevadakenzie-brawijaya-university")
+    p.add_argument("--wandb-project", default=None)
+    p.add_argument("--wandb-entity", default=None)
     p.set_defaults(func=cmd_ablate)
 
     p = commands.add_parser("train", help="Full training / auto-resume B300")
@@ -457,7 +448,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rclone-bwlimit", default=None)
     p.add_argument("--hf-mirror-repos", nargs="*", default=[])
     p.add_argument("--log-file", type=Path, default=None)
-    p.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="online")
     p.add_argument("--wandb-project", default=None)
     p.add_argument("--wandb-entity", default=None)
     p.set_defaults(func=cmd_train)
@@ -470,7 +460,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--generation-samples", type=int, default=0)
     p.add_argument("--max-length", type=int, default=None)
     p.add_argument("--skip-bertscore", action="store_true")
-    p.add_argument("--wandb-mode", choices=("online", "offline", "disabled"), default="online")
     p.set_defaults(func=cmd_evaluate)
 
     p = commands.add_parser("merge", help="Merge LoRA adapter ke model 16-bit & push opsional")
