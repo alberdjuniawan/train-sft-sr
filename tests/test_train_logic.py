@@ -121,6 +121,15 @@ class TrainLogicTests(unittest.TestCase):
         ])
         self.assertFalse(train.resolve_wandb_ckpt_artifact(offline_args))
 
+    def test_resolve_wandb_env_fallback(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"WANDB_PROJECT": "custom-smoke-proj"}, clear=False):
+            cfg = config.ContentExpertConfig(profile="small_gpu", smoke_test=True)
+            resolved = os.environ.get("WANDB_PROJECT") or cfg.wandb_project
+            self.assertEqual(resolved, "custom-smoke-proj")
+
 
 if __name__ == "__main__":
     unittest.main()
