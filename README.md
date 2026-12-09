@@ -3,7 +3,7 @@
 Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/final/all.jsonl`) dan **Tim 5** (`sft_final_tim5_emosiConv_clean.jsonl`), dirancang agar:
 - Optimal di **HPC NVIDIA B300** (`288 GB` HBM3e), sekaligus bisa di-**smoke test di GPU kecil** (`small_gpu`, otomatis fallback `FP16` bila GPU belum mendukung `BF16`).
 - Bisa diuji penuh alurnya di laptop tanpa GPU lewat **Local E2E Mock Test** memakai tokenizer asli `aitf-ub-b2-2026/ub-sr-all-cpt` dan cuplikan data nyata.
-- Menulis semua data & checkpoint ke **disk lokal NVMe** terlebih dahulu, lalu mencadangkan ke **Google Drive (`rclone`)** + **W&B Artifacts** (otomatis saat online) + **HF Mirror** (opsional) dengan verifikasi dan rotasi maksimal **5 checkpoint** (`1 best eval_loss + 4 terbaru`).
+- Menulis semua data & checkpoint ke **disk lokal NVMe** terlebih dahulu, lalu mencadangkan ke **Google Drive (`rclone`)** + **W&B Artifacts** (fixed online via `src/config.py`) + **HF Mirror** (opsional) dengan verifikasi dan rotasi maksimal **5 checkpoint** (`1 best eval_loss + 4 terbaru`).
 
 ---
 
@@ -37,7 +37,7 @@ ub-sr-05-b300-sft/
 │   ├── run_smoke_small_gpu.sh   # Smoke test nyata GPU kecil (Qwen/Qwen3.5-0.8B, 10 step, subset kecil)
 │   ├── run_b300.sh              # Launcher B300 (pretokenize -> train/auto-resume -> rclone flush on exit)
 │   └── sync_rclone.sh           # Helper manual push/pull/status via rclone
-└── tests/                       # 22 unit test & E2E mock test (jalan di laptop dalam ~4 detik)
+└── tests/                       # 27 unit test & E2E mock test (jalan di laptop dalam ~6 detik)
 ```
 
 ---
@@ -71,15 +71,15 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
         ▼
 [2. TRANSFER & SETUP HPC]
   • Kirim repo + data/prepared/ (via rsync/scp atau git clone + hf_data_sync.py download)
-  • Kredensial: pakai login CLI yang sudah ada (`wandb login` + `hf auth login`) atau isi `.env` opsional
+  • Kredensial: pakai login CLI di A100 (wandb login + hf auth login) atau env var / .env di HPC B300
   • Buat .venv + kernel: bash scripts/create_venv_hpc.sh
-  • Setup rclone Drive + cek: bash scripts/setup_env.sh
+  • Setup rclone Drive (opsional smoke, wajib aman B300) + cek: bash scripts/setup_env.sh
 
         │
         ▼
-[3. SMOKE TEST NYATA DI GPU KECIL (OPSIONAL SEBELUM B300)]
-  • bash scripts/run_smoke_small_gpu.sh
-  • Pakai Qwen/Qwen3.5-0.8B pada subset kecil (16 train / 8 val, 10 step)
+[3. SMOKE TEST NYATA DI HPC A100 / GPU KECIL (DISARANKAN SEBELUM B300)]
+  • bash scripts/run_smoke_small_gpu.sh --profile a100   (atau tanpa --profile untuk small_gpu)
+  • Pakai Qwen/Qwen3.5-0.8B pada subset kecil (16 train / 8 val, 10 step) -> cek grafik & artifact W&B
 
         │
         ▼
@@ -92,9 +92,10 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
 
         │
         ▼
-[5. EVALUASI HELD-OUT TEST & MERGE 16-BIT]
+[5. EVALUASI HELD-OUT TEST, MERGE 16-BIT, & BERSIHKAN KREDENSIAL]
   • python3 src/run_hpc.py evaluate --profile b300 ... (2.110 percakapan test)
   • python3 src/run_hpc.py merge --profile b300 ... (merge adapter ke 16-bit & push opsional)
+  • Di HPC pemerintah: hapus .env / .rclone.conf sementara setelah sync terverifikasi
 ```
 
 ---
@@ -177,7 +178,7 @@ bash scripts/run_smoke_small_gpu.sh
      │    └─ tulis MANIFEST.json + sync log/wandb_run_id.txt -> pangkas remote maks 5
      ├─ W&B Artifacts (fixed aktif via src/config.py)
      │    └─ upload ckpt-<run_name>-<step> (alias latest, step-N, best) -> cek COMMITTED -> maks 5
-     └─ HF Mirror (opsional jika HF_MIRROR_REPOS & HF_TOKEN diisi)
+     └─ HF Mirror (opsional jika HF_MIRROR_REPOS diisi & token/login HF aktif)
           └─ upload_folder -> cek list_repo_tree -> MANIFEST.json -> pangkas maks 5
 
 [B] BACKGROUND & SHUTDOWN
@@ -193,82 +194,239 @@ bash scripts/run_smoke_small_gpu.sh
 
 ---
 
-## 7. Tata Cara Lengkap Menjalankan di HPC
+## 7. Tata Cara Lengkap Dari Awal Sampai Akhir (HPC A100 Smoke Test & HPC B300)
 
-### Langkah 1: Transfer Kode & Dataset `data/prepared/` ke HPC
-- **Opsi 1 (`rsync` langsung dari laptop, paling cepat untuk 431 MB `data/prepared/`):**
-  ```bash
-  rsync -avP --exclude='.git' --exclude='outputs' --exclude='logs' \
-    ub-sr-05-b300-sft/ user@hpc:/path/to/ub-sr-05-b300-sft/
-  ```
-- **Opsi 2 (`git clone` dari GitHub + HF dataset repo):**
-  ```bash
-  # Di laptop (setelah export HF_TOKEN):
-  python3 src/hf_data_sync.py upload --prepared-dir data/prepared --repo <org_atau_user>/<repo_prepared>
+Panduan ini bisa diikuti berurutan dari nol untuk mencoba **smoke test di HPC A100** terlebih dahulu lalu lanjut ke **full training di HPC B300** (termasuk HPC milik pemerintah tanpa `wandb login`/`hf auth login` di `$HOME`).
 
-  # Di HPC:
-  git clone https://github.com/alberdjuniawan/train-sft-sr.git
-  cd train-sft-sr
-  python3 src/hf_data_sync.py download --repo <org_atau_user>/<repo_prepared> --output-dir data/prepared
-  ```
+---
 
-### Langkah 2: Setup `.venv`, Kernel Jupyter, & Kredensial (Opsional `.env`)
+### Langkah 1: Clone Repositori & Pindahkan Dataset `data/prepared/` (`431 MB`)
+
+1. **Di HPC**, clone repositori terlebih dahulu:
+   ```bash
+   git clone https://github.com/alberdjuniawan/train-sft-sr.git
+   cd train-sft-sr
+   ```
+2. **Transfer `data/prepared/`** (karena `.gitignore` mengecualikan file `.jsonl.gz` dari Git, pilih salah satu cara berikut):
+   - **Opsi A (`rsync` langsung dari laptop, paling cepat):**
+     Jalankan dari terminal **laptop**:
+     ```bash
+     rsync -avP ub-sr-05-b300-sft/data/prepared/ user@hpc:/path/ke/train-sft-sr/data/prepared/
+     ```
+   - **Opsi B (via repo dataset private Hugging Face):**
+     Di **laptop** (sekali saja):
+     ```bash
+     export HF_TOKEN="hf_xxxxxxxxxxxxxxxxx"
+     python3 src/hf_data_sync.py upload \
+       --prepared-dir data/prepared \
+       --repo <org_atau_user>/<repo_prepared>
+     ```
+     Lalu di **HPC** (pakai login CLI `hf` yang sudah ada, atau `export HF_TOKEN=...` dulu):
+     ```bash
+     python3 src/hf_data_sync.py download \
+       --repo <org_atau_user>/<repo_prepared> \
+       --output-dir data/prepared
+     ```
+3. Pastikan file dataset siap:
+   ```bash
+   ls -lh data/prepared/manifest.json data/prepared/*.jsonl.gz
+   ```
+
+---
+
+### Langkah 2: Buat `.venv` Terisolasi (+ Opsional Kernel JupyterLab)
+
+Di dalam folder `train-sft-sr`:
+
 ```bash
-cd train-sft-sr
-# Jika di HPC belum `hf auth login` / `wandb login`, atau ingin set RCLONE_REMOTE_DEST:
-# cp .env.example .env
-
-# Buat .venv terisolasi + install dependencies + daftar kernel JupyterLab:
+# Pilihan 1 (umum): venv baru + install PyTorch & requirements.txt + daftarkan kernel Jupyter
 bash scripts/create_venv_hpc.sh
-# Opsional:
-#   --system-torch : warisi torch/CUDA bawaan container HPC
-#   --no-kernel    : hanya buat .venv tanpa daftarkan kernel Jupyter
+
+# Pilihan 2 (container HPC yang sudah punya PyTorch/CUDA bawaan):
+# bash scripts/create_venv_hpc.sh --system-torch
+
+# Tambahkan --no-kernel jika hanya run lewat terminal / sbatch tanpa Jupyter:
+# bash scripts/create_venv_hpc.sh --no-kernel
 ```
 
-### Langkah 3: Setup `rclone` Google Drive di HPC (Headless)
-1. Jika `rclone` belum ada di HPC (tanpa `sudo`):
+> **Catatan:** Jika HPC menyediakan mirror wheel PyTorch CUDA tertentu, export `TORCH_INDEX_URL=...` sebelum menjalankan `create_venv_hpc.sh`.
+
+Aktifkan `.venv` untuk sesi terminal saat ini:
+```bash
+source .venv/bin/activate
+```
+
+---
+
+### Langkah 3: Kredensial HF & W&B (Pilih Sesuai Lingkungan HPC)
+
+Pipeline mendahulukan environment variable (`HF_TOKEN`, `WANDB_API_KEY`) jika diisi, lalu otomatis fallback ke login CLI (`~/.cache/huggingface/token` dan `~/.netrc`).
+
+#### Opsi A: HPC A100 Pribadi yang Sudah `wandb login` & `hf auth login`
+- **Tidak perlu membuat `.env`**.
+- Pastikan saja sebelumnya di node tersebut kamu sudah login (`hf auth login` dan `wandb login`).
+- Perilaku W&B otomatis:
+  - Jika `wandb login` standar (`api.wandb.ai`), metrik & Artifact smoke test otomatis dikirim ke project `aitf-sr5-sft-smoke` di akun W&B milikmu.
+  - Jika `wandb login --host=https://api.forge.coreweave.com`, otomatis mengarah ke entity `nevadakenzie-brawijaya-university` dan project `aitf-sr5-sft-smoke`.
+
+#### Opsi B: HPC Pemerintah / Shared Node (Pakai Env Variable / `.env`, Tanpa Login CLI)
+Agar tidak meninggalkan token di `~/.netrc` atau `~/.cache/huggingface/token` di node bersama:
+
+- **Sub-opsi B1 (`export` langsung di shell atau skrip `sbatch` SLURM, tanpa file token di disk):**
+  ```bash
+  export HF_TOKEN="hf_xxxxxxxxxxxxxxxxx"
+  export WANDB_API_KEY="xxxxxxxxxxxxxxxxx"
+  export RCLONE_REMOTE_DEST="gdrive:AITF_B300_SFT"   # opsional jika backup Drive aktif
+
+  # Opsional: isolasi cache model HF & config rclone ke folder kerja agar $HOME bersih:
+  export HF_HOME="$PWD/outputs/.hf_home"
+  ```
+- **Sub-opsi B2 (pakai `.env` lokal berizin ketat `chmod 600`):**
+  ```bash
+  cp .env.example .env
+  chmod 600 .env
+  # Buka .env lalu uncomment & isi HF_TOKEN, WANDB_API_KEY, dan RCLONE_REMOTE_DEST (jika pakai Drive)
+  ```
+- **Penting untuk akun W&B saat pakai env var:**
+  - Jika `WANDB_API_KEY` berasal dari **CoreWeave Forge** (`https://forge.coreweave.com/wandb`), cukup isi `WANDB_API_KEY` saja (default di `src/config.py` sudah `https://api.forge.coreweave.com` + entity `nevadakenzie-brawijaya-university`).
+  - Jika `WANDB_API_KEY` berasal dari **`wandb.ai` biasa** (bukan Forge), tambahkan juga:
+    ```bash
+    export WANDB_BASE_URL="https://api.wandb.ai"
+    export WANDB_ENTITY="<username_atau_team_wandb_kamu>"
+    ```
+  - Jika menjalankan `python3 src/hf_data_sync.py` secara terpisah dan memakai `.env`, jalankan `set -a; source .env; set +a` terlebih dahulu.
+
+---
+
+### Langkah 4: Setup `rclone` Google Drive Headless (Opsional untuk Smoke, Sangat Disarankan untuk B300)
+
+Lewati langkah ini jika sementara hanya ingin menguji **smoke test + grafik W&B** di A100 dulu. Untuk full run B300 agar checkpoint aman dari node preempt/putus:
+
+1. Install `rclone` ke user space jika belum terpasang (tanpa `sudo`):
    ```bash
    mkdir -p ~/.local/bin
    curl -fsSL https://downloads.rclone.org/rclone-current-linux-amd64.zip -o /tmp/rclone.zip
    unzip -j /tmp/rclone.zip '*/rclone' -d ~/.local/bin/ && chmod +x ~/.local/bin/rclone
    export PATH="$HOME/.local/bin:$PATH"
    ```
-2. Di laptop, jalankan `rclone authorize "drive"` lalu salin token JSON yang tercetak.
-3. Di HPC, jalankan `rclone config` → `n` → nama `gdrive` → pilih `drive` → kosongkan client id/secret → scope `1` → browser auto-auth pilih **`n`** → paste token JSON → simpan.
-4. Uji koneksi dan tulis ke `.env`:
+2. *(Opsional khusus HPC pemerintah agar token Drive tidak masuk `~/.config/rclone/rclone.conf`)*: arahkan lokasi config ke folder proyek yang gampang dihapus setelah selesai:
+   ```bash
+   export RCLONE_CONFIG="$PWD/.rclone.conf"
+   ```
+3. Di **laptop** (punya browser), jalankan:
+   ```bash
+   rclone authorize "drive"
+   ```
+   Login ke Google Drive lalu salin token JSON hasil output terminal.
+4. Di **HPC**, jalankan `rclone config` lalu pilih berturut-turut: `n` -> nama `gdrive` -> pilih `drive` -> kosongkan client id & secret -> scope `1` -> auto config browser pilih **`n`** -> paste token JSON -> simpan `y`.
+5. Uji folder remote & aktifkan env/config:
    ```bash
    rclone mkdir gdrive:AITF_B300_SFT && rclone lsd gdrive:AITF_B300_SFT
-   # Lalu di .env isi: RCLONE_REMOTE_DEST=gdrive:AITF_B300_SFT
+   # Lalu set di shell atau .env:
+   export RCLONE_REMOTE_DEST="gdrive:AITF_B300_SFT"
    ```
 
-### Langkah 4: Preflight & Smoke Test
+---
+
+### Langkah 5: Preflight Check Environment Sebelum Run
+
+Jalankan pemeriksaan sebelum membakar jam GPU:
+
 ```bash
 bash scripts/setup_env.sh
+```
+
+Pastikan output menampilkan:
+- `[OK]` untuk `torch`, `unsloth`, `transformers`, `trl`, `peft`, `datasets`, `huggingface_hub`, `wandb` (dan `fla` untuk profil `b300`/`a100`).
+- `CUDA available: True`, deteksi GPU (`A100` / `B300`), serta `BF16: True` (untuk `A100`/`B300`).
+- `HF auth: OK (...)` dan `W&B auth: OK (...)`.
+
+---
+
+### Langkah 6: Jalankan Smoke Test Nyata di HPC A100 (Cek Pipeline + Grafik W&B)
+
+Untuk menguji pipeline penuh secara cepat di **HPC A100** (`Qwen/Qwen3.5-0.8B`, `16` train / `8` val seimbang antar-task, `10` optimizer step, `eval_steps=5`, tidak merusak cache full training B300):
+
+```bash
+bash scripts/run_smoke_small_gpu.sh --profile a100
+```
+
+Variasi lain yang sering dipakai:
+```bash
+# GPU lebih kecil (T4 / L4 / V100):
 bash scripts/run_smoke_small_gpu.sh
+
+# Smoke test A100 sekaligus menguji backup rclone ke Google Drive:
+RCLONE_REMOTE_DEST=gdrive:AITF_SMOKE bash scripts/run_smoke_small_gpu.sh --profile a100
+
+# Override jumlah step/sampel jika ingin melihat kurva lebih panjang di W&B:
+bash scripts/run_smoke_small_gpu.sh --profile a100 --max-train-records 32 --max-steps 20 --max-length 8192
 ```
 
-### Langkah 5: Full Training & Resume di B300
-```bash
-# Mode background (nohup + flock lock):
-bash scripts/run_b300.sh
-tail -F logs/sft-mixed-tim2-tim5-b300.log
+**Checklist verifikasi setelah smoke test selesai:**
+1. **Log terminal / `logs/smoke-a100-*.log`:** pastikan muncul `Reuse cache` / `Tokenizing shard`, mask `assistant_only_loss` valid, penyimpanan `checkpoint-5` & `checkpoint-10`, lalu `Training selesai`.
+2. **Output lokal `outputs/smoke/<run_name>/`:** pastikan terbentuk `checkpoints/checkpoint-5`, `checkpoints/checkpoint-10`, `best_adapter/`, `validation_metrics.json`, `validation_generation_samples.jsonl`, dan `wandb_run_id.txt`.
+3. **Dashboard W&B (project `aitf-sr5-sft-smoke`):** pastikan grafik `train/loss`, `eval/loss`, `train/learning_rate`, `train/grad_norm`, metrik `validation_generation/*`, serta tab **Artifacts** (`ckpt-<run_name>-5`, `ckpt-<run_name>-10`) muncul online.
+4. *(Opsional uji resume sebelum sewa B300)*: jalankan lagi `src/train.py` dengan `--run-name <run_name_smoke_tadi> --resume` setelah menghapus sebagian checkpoint lokal untuk membuktikan auto-recovery W&B / `rclone` berjalan.
 
-# Mode foreground (cocok untuk sbatch SLURM):
-bash scripts/run_b300.sh --fg
-```
-- Untuk cek status sync manual via `rclone`: `bash scripts/sync_rclone.sh status` (atau `push` / `pull`).
+---
 
-### Langkah 6: Evaluasi Held-Out Test & Merge 16-bit
+### Langkah 7: Full Training & Auto-Resume di HPC B300
+
+Setelah smoke test lulus dan kamu sudah masuk di node **B300**:
+
+1. Pastikan dataset `data/prepared/`, `.venv`, kredensial env (`HF_TOKEN`, `WANDB_API_KEY`), dan `RCLONE_REMOTE_DEST` (bila backup Drive aktif) sudah siap lewat `bash scripts/setup_env.sh`.
+2. Jalankan full training:
+   ```bash
+   # Opsi 1: Mode background (pakai nohup + flock lock, aman jika SSH terputus)
+   bash scripts/run_b300.sh
+   tail -F logs/sft-mixed-tim2-tim5-b300.log
+
+   # Opsi 2: Mode foreground (untuk dijalankan di dalam job script sbatch SLURM)
+   bash scripts/run_b300.sh --fg
+   ```
+3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
+   - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada (mis. dari laptop atau run sebelumnya), tahap ini langsung *reuse*.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=1`, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B **`aitf-sr5-sft`**, sync checkpoint ke `rclone` tiap `100` step, sync log berkala tiap `180` detik, dan flush log + metadata saat proses berhenti.
+4. **Jika job mati atau pindah node B300 (`--resume` otomatis):**
+   - Di node yang sama: jalankan ulang `bash scripts/run_b300.sh` (atau `bash scripts/run_b300.sh --fg`). Skrip mendeteksi checkpoint di lokal atau di `RCLONE_REMOTE_DEST` dan otomatis menambahkan `--resume` serta menyambung ID run W&B yang sama.
+   - Cek status backup manual kapan saja lewat:
+     ```bash
+     bash scripts/sync_rclone.sh status
+     # Manual tarik/dorong jika pindah node baru tanpa state lokal:
+     # bash scripts/sync_rclone.sh pull
+     ```
+
+---
+
+### Langkah 8: Evaluasi Held-Out Test & Merge Model 16-Bit
+
+Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter` terbentuk):
+
 ```bash
+# 1. Evaluasi pada 2.110 percakapan held-out test (metrik generation + schema + judging + BERTScore + log ke W&B)
 .venv/bin/python src/run_hpc.py evaluate \
   --prepared-dir data/prepared \
   --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
   --output-dir outputs/eval_b300 \
   --profile b300
 
+# 2. Merge LoRA adapter menjadi model 16-bit penuh & push opsional ke HF / rclone (otomatis baca RCLONE_REMOTE_DEST bila diset)
 .venv/bin/python src/run_hpc.py merge \
   --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
   --output-dir outputs/merged_b300_16bit \
   --profile b300 \
   --push-repo <org_atau_user>/<nama_model_akhir>
+```
+
+---
+
+### Langkah 9: Pembersihan Kredensial di HPC Pemerintah (Setelah Semua Selesai)
+
+Setelah model final & backup terverifikasi di Hugging Face / Google Drive / W&B:
+
+```bash
+rm -f .env .rclone.conf
+# Opsional: hapus cache sementara jika memakai scratch bersama
+# rm -rf outputs/.hf_home
 ```
