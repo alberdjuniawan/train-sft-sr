@@ -113,14 +113,22 @@ Pipeline ini mendukung **2 level pengujian** sebelum full run B300:
 Disediakan di [tests/test_local_e2e_mock.py](tests/test_local_e2e_mock.py) (offline) dan [scripts/run_smoke_mock_live.py](scripts/run_smoke_mock_live.py) (online ke W&B & HF nyata tanpa perlu download PyTorch CUDA `2,7 GB`):
 
 ```bash
-# 0. Siapkan .venv ringan di laptop (sekali saja; butuh huggingface_hub & deps evaluasi untuk ke-34 test + live mock):
-uv venv .venv   # atau: python3 -m venv .venv
+uv venv .venv
+```
+*(atau memakai venv bawaan Python: `python3 -m venv .venv`)*
+
+Pasang dependensi ringan untuk evaluasi & testing:
+```bash
 uv pip install --python .venv/bin/python wandb rouge-score sacrebleu transformers==5.18.0 huggingface-hub jinja2
+```
 
-# 1. Offline unittest lengkap (34 test, tanpa jaringan/kredensial/GPU):
+1. **Offline unittest lengkap** (34 test, tanpa jaringan/kredensial/GPU):
+```bash
 .venv/bin/python -m unittest discover -s tests -v
+```
 
-# 2. Live verbose smoke mock di laptop (butuh .env: push nyata ke HF Mirror & grafik/Artifact W&B + uji resume):
+2. **Live verbose smoke mock di laptop** (butuh `.env`: push nyata ke HF Mirror & grafik/Artifact W&B + uji resume):
+```bash
 .venv/bin/python -u scripts/run_smoke_mock_live.py
 ```
 
@@ -153,13 +161,14 @@ bash scripts/run_smoke_small_gpu.sh
   - Recording W&B (`wandb_mode="online"`) dan W&B Checkpoint Artifacts (`enable_wandb_ckpt_artifact=True`) dikunci aktif di `src/config.py` tanpa opsi untuk mematikan logging W&B.
   - Smoke test (`--smoke-test`) otomatis masuk ke project `aitf-sr5-sft-smoke`, sedangkan full run & ablasi masuk ke `aitf-sr5-sft`.
   - Autentikasi otomatis membaca login CLI yang sudah ada di HPC (`wandb login` via `~/.netrc` dan `hf auth login` via cache HF), tanpa wajib membuat `.env` (`WANDB_API_KEY` / `HF_TOKEN` hanya opsional jika belum login CLI).
-  ```bash
-  # Smoke test default (otomatis W&B online ke aitf-sr5-sft-smoke):
-  bash scripts/run_smoke_small_gpu.sh
-
-  # Contoh smoke test langsung di HPC A100:
-  bash scripts/run_smoke_small_gpu.sh --profile a100
-  ```
+  - Smoke test default (otomatis W&B online ke `aitf-sr5-sft-smoke`):
+    ```bash
+    bash scripts/run_smoke_small_gpu.sh
+    ```
+  - Contoh smoke test langsung di HPC A100:
+    ```bash
+    bash scripts/run_smoke_small_gpu.sh --profile a100
+    ```
 
 ---
 
@@ -216,6 +225,9 @@ Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smok
 1. **Di node B300**, clone repositori terlebih dahulu:
    ```bash
    git clone https://github.com/alberdjuniawan/train-sft-sr.git
+   ```
+   Lalu masuk ke folder repositori:
+   ```bash
    cd train-sft-sr
    ```
 2. **Siapkan `.env` dari template atau salin dari laptop:**
@@ -242,16 +254,18 @@ Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smok
 
 Di dalam folder `train-sft-sr`:
 
-```bash
-# Pilihan 1 (umum): venv baru + install PyTorch & requirements.txt + daftarkan kernel Jupyter
-bash scripts/create_venv_hpc.sh
-
-# Pilihan 2 (container HPC yang sudah punya PyTorch/CUDA bawaan):
-# bash scripts/create_venv_hpc.sh --system-torch
-
-# Tambahkan --no-kernel jika hanya run lewat terminal / sbatch tanpa Jupyter:
-# bash scripts/create_venv_hpc.sh --no-kernel
-```
+- **Pilihan 1 (umum):** venv baru + install PyTorch & `requirements.txt` + daftarkan kernel Jupyter:
+  ```bash
+  bash scripts/create_venv_hpc.sh
+  ```
+- **Pilihan 2 (container HPC yang sudah punya PyTorch/CUDA bawaan):**
+  ```bash
+  bash scripts/create_venv_hpc.sh --system-torch
+  ```
+- *(Opsional)* tambahkan `--no-kernel` jika hanya run lewat terminal / `sbatch` tanpa Jupyter:
+  ```bash
+  bash scripts/create_venv_hpc.sh --no-kernel
+  ```
 
 > **Catatan:** Jika HPC menyediakan mirror wheel PyTorch CUDA tertentu, export `TORCH_INDEX_URL=...` sebelum menjalankan `create_venv_hpc.sh`.
 
@@ -260,10 +274,18 @@ Aktifkan `.venv` untuk sesi terminal saat ini:
 source .venv/bin/activate
 ```
 
-*(Opsional jika ingin mengunduh `data/prepared/` secara manual sebelum `run_b300.sh`)*, jalankan **memakai `.venv/bin/python`** setelah `.venv` selesai dibuat:
+*(Opsional jika ingin mengunduh `data/prepared/` secara manual sebelum `run_b300.sh`)*, jalankan berurutan memakai `.venv/bin/python` setelah `.venv` selesai dibuat:
+
+Muat variabel `.env` ke shell saat ini:
 ```bash
 set -a && source .env && set +a
+```
+Unduh dataset `data/prepared/` dari Hugging Face:
+```bash
 .venv/bin/python src/hf_data_sync.py download --repo "$HF_PREPARED_REPO" --output-dir data/prepared
+```
+Verifikasi ukuran & kelengkapan file:
+```bash
 ls -lh data/prepared/manifest.json data/prepared/*.jsonl.gz
 ```
 
@@ -286,23 +308,35 @@ Agar tidak meninggalkan token di `~/.netrc` atau `~/.cache/huggingface/token` di
 - **Sub-opsi B1 (`export` langsung di shell atau skrip `sbatch` SLURM, tanpa file token di disk):**
   ```bash
   export HF_TOKEN="hf_xxxxxxxxxxxxxxxxx"
+  ```
+  ```bash
   export WANDB_API_KEY="xxxxxxxxxxxxxxxxx"
-  export RCLONE_REMOTE_DEST="gdrive:AITF_B300_SFT"   # opsional jika backup Drive aktif
-
-  # Opsional: isolasi cache model HF & config rclone ke folder kerja agar $HOME bersih:
+  ```
+  Opsional jika backup Drive aktif:
+  ```bash
+  export RCLONE_REMOTE_DEST="gdrive:AITF_B300_SFT"
+  ```
+  Opsional untuk mengisolasi cache model HF ke folder kerja agar `$HOME` bersih:
+  ```bash
   export HF_HOME="$PWD/outputs/.hf_home"
   ```
 - **Sub-opsi B2 (pakai `.env` lokal berizin ketat `chmod 600`):**
+  Salin template `.env.example`:
   ```bash
   cp .env.example .env
-  chmod 600 .env
-  # Buka .env lalu uncomment & isi HF_TOKEN, WANDB_API_KEY, dan RCLONE_REMOTE_DEST (jika pakai Drive)
   ```
+  Kunci izin file:
+  ```bash
+  chmod 600 .env
+  ```
+  Lalu buka `.env`, uncomment, dan isi `HF_TOKEN`, `WANDB_API_KEY`, dan `RCLONE_REMOTE_DEST` (jika pakai Drive).
 - **Penting untuk akun W&B saat pakai env var:**
   - Jika `WANDB_API_KEY` berasal dari **CoreWeave Forge** (`https://forge.coreweave.com/wandb`), cukup isi `WANDB_API_KEY` saja (default di `src/config.py` sudah `https://api.forge.coreweave.com` + entity `nevadakenzie-brawijaya-university`).
   - Jika `WANDB_API_KEY` berasal dari **`wandb.ai` biasa** (bukan Forge), tambahkan juga:
     ```bash
     export WANDB_BASE_URL="https://api.wandb.ai"
+    ```
+    ```bash
     export WANDB_ENTITY="<username_atau_team_wandb_kamu>"
     ```
   - Jika menjalankan `python3 src/hf_data_sync.py` secara terpisah dan memakai `.env`, jalankan `set -a; source .env; set +a` terlebih dahulu.
@@ -316,8 +350,14 @@ Lewati langkah ini jika backup checkpoint sudah cukup memakai **HF Mirror (`HF_M
 1. Install `rclone` ke user space jika belum terpasang (tanpa `sudo`):
    ```bash
    mkdir -p ~/.local/bin
+   ```
+   ```bash
    curl -fsSL https://downloads.rclone.org/rclone-current-linux-amd64.zip -o /tmp/rclone.zip
+   ```
+   ```bash
    unzip -j /tmp/rclone.zip '*/rclone' -d ~/.local/bin/ && chmod +x ~/.local/bin/rclone
+   ```
+   ```bash
    export PATH="$HOME/.local/bin:$PATH"
    ```
 2. *(Opsional khusus HPC pemerintah agar token Drive tidak masuk `~/.config/rclone/rclone.conf`)*: arahkan lokasi config ke folder proyek yang gampang dihapus setelah selesai (tambahkan baris ini ke `.env` jika memakai `run_b300.sh` mode background):
@@ -333,7 +373,9 @@ Lewati langkah ini jika backup checkpoint sudah cukup memakai **HF Mirror (`HF_M
 5. Uji folder remote & aktifkan env/config:
    ```bash
    rclone mkdir gdrive:AITF_B300_SFT && rclone lsd gdrive:AITF_B300_SFT
-   # Lalu set di shell atau .env:
+   ```
+   Lalu set di shell atau `.env`:
+   ```bash
    export RCLONE_REMOTE_DEST="gdrive:AITF_B300_SFT"
    ```
 
@@ -358,9 +400,16 @@ Pastikan output menampilkan:
 
 Sebelum memulai full training ribuan step, lakukan smoke test singkat di **B300** (`Qwen/Qwen3.5-0.8B`, `16` train / `8` val seimbang antar-task, `10` optimizer step, `eval_steps=5`, tidak mengganggu cache model full training). Estimasi waktu eksekusi smoke test saja sekitar `1-3` menit (atau `4-8` menit bila dihitung dari node baru termasuk `.venv` dan unduh `data/prepared/`):
 
+Tetapkan nama run smoke test dengan timestamp:
 ```bash
 SMOKE_RUN="smoke-b300-$(date +%Y%m%d-%H%M%S)"
+```
+Jalankan smoke test di background (`nohup` bawaan `run_b300.sh`):
+```bash
 bash scripts/run_b300.sh --run-name "$SMOKE_RUN" --smoke-test --smoke-filter-overlong --max-length 4096 --wandb-project aitf-sr-sft-smoke
+```
+Pantau log smoke test secara real-time:
+```bash
 tail -F "logs/${SMOKE_RUN}.log"
 ```
 
@@ -382,14 +431,18 @@ Setelah smoke test lulus di node **B300**:
 
 1. Pastikan `.env`, `.venv`, dan `data/prepared/` siap lewat `bash scripts/setup_env.sh` (`BF16: True`, `HF auth: OK`, `W&B auth: OK`).
 2. Jalankan full training:
-   ```bash
-   # Opsi 1 (disarankan untuk sesi SSH): mode background dengan nohup + flock lock bawaan
-   bash scripts/run_b300.sh
-   tail -F logs/sft-mixed-tim2-tim5-b300.log
-
-   # Opsi 2: mode foreground (untuk job script sbatch SLURM atau melihat langsung di terminal)
-   bash scripts/run_b300.sh --fg
-   ```
+   - **Opsi 1 (disarankan untuk sesi SSH/Jupyter):** mode background dengan `nohup` + `flock` lock bawaan:
+     ```bash
+     bash scripts/run_b300.sh
+     ```
+     Pantau log full training secara real-time:
+     ```bash
+     tail -F logs/sft-mixed-tim2-tim5-b300.log
+     ```
+   - **Opsi 2:** mode foreground (untuk job script `sbatch` SLURM atau melihat langsung di terminal):
+     ```bash
+     bash scripts/run_b300.sh --fg
+     ```
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
    - **Auto-download dataset:** jika `data/prepared/manifest.json` belum ada dan `HF_PREPARED_REPO` terisi, dataset langsung diunduh dari Hugging Face.
    - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada, tahap ini langsung *reuse*.
@@ -403,13 +456,26 @@ Setelah smoke test lulus di node **B300**:
 
 ### Langkah 8: Evaluasi Held-Out Test & Merge Model 16-Bit
 
-Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter` terbentuk):
+Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter` terbentuk), jalankan satu per satu:
 
+Pastikan folder `logs/` ada:
 ```bash
 mkdir -p logs
+```
+Jalankan evaluasi held-out test (`2.110` percakapan) via `nohup`:
+```bash
 nohup .venv/bin/python -u src/run_hpc.py evaluate --prepared-dir data/prepared --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/eval_b300 --profile b300 > logs/eval_b300.log 2>&1 < /dev/null &
+```
+Pantau log evaluasi:
+```bash
 tail -F logs/eval_b300.log
+```
+Setelah evaluasi selesai, jalankan merge LoRA 16-bit (+ push ke Hugging Face) via `nohup`:
+```bash
 nohup .venv/bin/python -u src/run_hpc.py merge --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/merged_b300_16bit --profile b300 --push-repo <org_atau_user>/<nama_model_akhir> > logs/merge_b300.log 2>&1 < /dev/null &
+```
+Pantau log merge:
+```bash
 tail -F logs/merge_b300.log
 ```
 *(Catatan: pada `evaluate`, tambahkan `--generation-samples 200` atau `--skip-bertscore` sebelum `>` jika ingin lebih cepat; jangan ubah batas generasi bila ingin tetap tanpa crop.)*
@@ -420,10 +486,13 @@ tail -F logs/merge_b300.log
 
 Setelah model final & backup terverifikasi di Hugging Face / Google Drive / W&B:
 
+Hapus file kredensial proyek:
 ```bash
 rm -f .env .rclone.conf
-# Opsional: hapus cache sementara jika memakai scratch bersama
-# rm -rf outputs/.hf_home
+```
+*(Opsional)* hapus cache sementara jika memakai scratch bersama:
+```bash
+rm -rf outputs/.hf_home
 ```
 
 ---
