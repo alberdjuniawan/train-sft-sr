@@ -100,6 +100,42 @@ class CheckpointMirrorsTests(unittest.TestCase):
             ckpt = make_fake_checkpoint(root, 200, rng_name="rng_state_0.pth")
             self.assertTrue(is_complete_checkpoint(ckpt))
 
+    def test_stage_latest_queries_wandb_using_netrc_cli_login_without_api_key(self):
+        import os
+        from unittest import mock
+        import checkpoint_mirrors
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            netrc_file = base / "netrc"
+            netrc_file.write_text(
+                "machine api.wandb.ai\n  login user\n  password cli-wandb-tok\n",
+                encoding="utf-8",
+            )
+            netrc_file.chmod(0o600)
+            ckpt = make_fake_checkpoint(base / "wandb_src", 150)
+
+            class FakeArt:
+                name = "ckpt-run-150"
+                def download(self, root):
+                    dst = Path(root)
+                    dst.mkdir(parents=True, exist_ok=True)
+                    for f in ckpt.iterdir():
+                        (dst / f.name).write_bytes(f.read_bytes())
+
+            with mock.patch.dict(os.environ, {"NETRC": str(netrc_file)}, clear=False):
+                os.environ.pop("WANDB_API_KEY", None)
+                with mock.patch.object(checkpoint_mirrors, "_find_wandb_checkpoints", return_value={150: FakeArt()}) as finder:
+                    staged = stage_latest_checkpoint(
+                        local_root=base / "local",
+                        drive_roots=[],
+                        hf_repos=[],
+                        run_name="test-run",
+                        wandb_info=("user", "aitf-sr5-sft-smoke", "run123"),
+                    )
+                finder.assert_called_once_with("user", "aitf-sr5-sft-smoke", "run123")
+                self.assertEqual(staged.name, "checkpoint-150")
+
 
 if __name__ == "__main__":
     unittest.main()
