@@ -344,6 +344,16 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         command.extend(("--max-length", str(args.max_length)))
     if args.generation_samples:
         command.extend(("--generation-samples", str(args.generation_samples)))
+    if args.max_test_rows is not None:
+        command.extend(("--max-test-rows", str(args.max_test_rows)))
+    if args.filter_overlong:
+        command.append("--filter-overlong")
+    if args.run_name:
+        command.extend(("--run-name", args.run_name))
+    if args.wandb_project:
+        command.extend(("--wandb-project", args.wandb_project))
+    if args.wandb_entity:
+        command.extend(("--wandb-entity", args.wandb_entity))
     run(command)
 
 
@@ -458,8 +468,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output-dir", type=Path, default=REPO_ROOT / "outputs/eval")
     p.add_argument("--profile", choices=tuple(HARDWARE_PROFILES), default="b300")
     p.add_argument("--generation-samples", type=int, default=0)
+    p.add_argument("--max-test-rows", type=int, default=None)
+    p.add_argument("--filter-overlong", action="store_true")
     p.add_argument("--max-length", type=int, default=None)
     p.add_argument("--skip-bertscore", action="store_true")
+    p.add_argument("--run-name", default=None)
+    p.add_argument("--wandb-project", default=None)
+    p.add_argument("--wandb-entity", default=None)
     p.set_defaults(func=cmd_evaluate)
 
     p = commands.add_parser("merge", help="Merge LoRA adapter ke model 16-bit & push opsional")
