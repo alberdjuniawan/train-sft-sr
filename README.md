@@ -229,23 +229,12 @@ Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smok
    - `HF_PREPARED_REPO=<user>/<repo_dataset_prepared>`
    - `HF_MIRROR_REPOS=<user>/<repo_checkpoint_mirror>`
    - `RCLONE_REMOTE_DEST=` (biarkan kosong jika checkpoint cukup ke lokal + HF Mirror + W&B Artifacts; lihat `.env.example` untuk opsi `RCLONE_BWLIMIT` & `RCLONE_LOG_INTERVAL`)
-3. **Transfer `data/prepared/` (`431 MB`):**
-   - **Otomatis lewat `run_b300.sh` (paling praktis):** jika `HF_PREPARED_REPO` terisi di `.env`, skrip [`scripts/run_b300.sh`](scripts/run_b300.sh) otomatis mengunduh `data/prepared/` pada run pertama saat folder tersebut belum ada.
-   - **Manual lewat HF Dataset CLI (opsional):**
-     ```bash
-     set -a && source .env && set +a
-     python3 src/hf_data_sync.py download \
-       --repo "$HF_PREPARED_REPO" \
-       --output-dir data/prepared
-     ```
-   - **Atau `rsync` langsung dari laptop:**
+3. **Dataset `data/prepared/` (`431 MB`):**
+   - **Otomatis lewat `run_b300.sh` (disarankan):** jika `HF_PREPARED_REPO` terisi di `.env`, skrip [`scripts/run_b300.sh`](scripts/run_b300.sh) otomatis mengunduh `data/prepared/` pada run pertama saat folder tersebut belum ada (dilakukan setelah `.venv` selesai dibuat pada Langkah 2).
+   - **Atau `rsync` langsung dari laptop (opsional jika tidak via HF):**
      ```bash
      rsync -avP data/prepared/ user@hpc:/path/ke/train-sft-sr/data/prepared/
      ```
-4. Pastikan file dataset siap (jika diunduh manual):
-   ```bash
-   ls -lh data/prepared/manifest.json data/prepared/*.jsonl.gz
-   ```
 
 ---
 
@@ -269,6 +258,15 @@ bash scripts/create_venv_hpc.sh
 Aktifkan `.venv` untuk sesi terminal saat ini:
 ```bash
 source .venv/bin/activate
+```
+
+*(Opsional jika ingin mengunduh `data/prepared/` secara manual sebelum `run_b300.sh`)*, jalankan **memakai `.venv/bin/python`** setelah `.venv` selesai dibuat:
+```bash
+set -a && source .env && set +a
+.venv/bin/python src/hf_data_sync.py download \
+  --repo "$HF_PREPARED_REPO" \
+  --output-dir data/prepared
+ls -lh data/prepared/manifest.json data/prepared/*.jsonl.gz
 ```
 
 ---
