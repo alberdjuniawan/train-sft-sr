@@ -263,9 +263,7 @@ source .venv/bin/activate
 *(Opsional jika ingin mengunduh `data/prepared/` secara manual sebelum `run_b300.sh`)*, jalankan **memakai `.venv/bin/python`** setelah `.venv` selesai dibuat:
 ```bash
 set -a && source .env && set +a
-.venv/bin/python src/hf_data_sync.py download \
-  --repo "$HF_PREPARED_REPO" \
-  --output-dir data/prepared
+.venv/bin/python src/hf_data_sync.py download --repo "$HF_PREPARED_REPO" --output-dir data/prepared
 ls -lh data/prepared/manifest.json data/prepared/*.jsonl.gz
 ```
 
@@ -361,17 +359,8 @@ Pastikan output menampilkan:
 Sebelum memulai full training ribuan step, lakukan smoke test singkat di **B300** (`Qwen/Qwen3.5-0.8B`, `16` train / `8` val seimbang antar-task, `10` optimizer step, `eval_steps=5`, tidak mengganggu cache model full training). Estimasi waktu eksekusi smoke test saja sekitar `1-3` menit (atau `4-8` menit bila dihitung dari node baru termasuk `.venv` dan unduh `data/prepared/`):
 
 ```bash
-# Direkomendasikan: jalankan lewat run_b300.sh agar alur identik dengan full run
-# (otomatis unduh data/prepared jika belum ada, pakai nohup + log, & push HF Mirror + W&B)
 SMOKE_RUN="smoke-b300-$(date +%Y%m%d-%H%M%S)"
-bash scripts/run_b300.sh \
-  --run-name "$SMOKE_RUN" \
-  --smoke-test \
-  --smoke-filter-overlong \
-  --max-length 4096 \
-  --wandb-project aitf-sr5-sft-smoke
-
-# Pantau log real-time (aman Ctrl+C tanpa mematikan proses):
+bash scripts/run_b300.sh --run-name "$SMOKE_RUN" --smoke-test --smoke-filter-overlong --max-length 4096 --wandb-project aitf-sr5-sft-smoke
 tail -F "logs/${SMOKE_RUN}.log"
 ```
 
@@ -418,24 +407,12 @@ Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapt
 
 ```bash
 mkdir -p logs
-
-# 1. Evaluasi pada 2.110 percakapan held-out test (metrik eval_loss + schema/ROUGE/BLEU/judging/BERTScore;
-#    opsional: --generation-samples N untuk subset generasi atau --skip-bertscore agar lebih cepat)
-nohup .venv/bin/python -u src/run_hpc.py evaluate \
-  --prepared-dir data/prepared \
-  --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
-  --output-dir outputs/eval_b300 \
-  --profile b300 > logs/eval_b300.log 2>&1 < /dev/null &
+nohup .venv/bin/python -u src/run_hpc.py evaluate --prepared-dir data/prepared --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/eval_b300 --profile b300 > logs/eval_b300.log 2>&1 < /dev/null &
 tail -F logs/eval_b300.log
-
-# 2. Merge LoRA adapter menjadi model 16-bit penuh & push opsional ke HF (ganti repo tujuan)
-nohup .venv/bin/python -u src/run_hpc.py merge \
-  --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
-  --output-dir outputs/merged_b300_16bit \
-  --profile b300 \
-  --push-repo <org_atau_user>/<nama_model_akhir> > logs/merge_b300.log 2>&1 < /dev/null &
+nohup .venv/bin/python -u src/run_hpc.py merge --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/merged_b300_16bit --profile b300 --push-repo <org_atau_user>/<nama_model_akhir> > logs/merge_b300.log 2>&1 < /dev/null &
 tail -F logs/merge_b300.log
 ```
+*(Catatan: pada `evaluate`, tambahkan `--generation-samples 200` atau `--skip-bertscore` sebelum `>` jika ingin lebih cepat; jangan ubah batas generasi bila ingin tetap tanpa crop.)*
 
 ---
 
