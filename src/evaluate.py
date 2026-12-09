@@ -499,12 +499,12 @@ def main() -> None:
         from .config import ContentExpertConfig, HARDWARE_PROFILES, configure_wandb_env, setup_cuda_and_precision
         from .data_pipeline import read_jsonl, sha256_file
         from .model_setup import load_model_and_tokenizer
-        from .train import load_dotenv_if_present, make_examples
+        from .train import _pin_nothink_chat_template, load_dotenv_if_present, make_conversation_examples
     except ImportError:
         from config import ContentExpertConfig, HARDWARE_PROFILES, configure_wandb_env, setup_cuda_and_precision
         from data_pipeline import read_jsonl, sha256_file
         from model_setup import load_model_and_tokenizer
-        from train import load_dotenv_if_present, make_examples
+        from train import _pin_nothink_chat_template, load_dotenv_if_present, make_conversation_examples
 
     load_dotenv_if_present(Path(__file__).resolve().parents[1])
 
@@ -562,33 +562,38 @@ def main() -> None:
         raise ValueError("Checksum test berbeda dari manifest")
 
     rows = select_test_rows(read_jsonl(test_path), args.max_test_rows)
-    dataset = Dataset.from_list(
-        make_examples(
-            rows,
-            tokenizer,
-            cfg.max_seq_length,
-            cfg.skip_synthetic_initial,
-            filter_overlong=args.filter_overlong,
+    orig_chat_template, nothink_pinned = _pin_nothink_chat_template(tokenizer)
+    try:
+        dataset = Dataset.from_list(
+            make_conversation_examples(
+                rows,
+                tokenizer,
+                cfg.max_seq_length,
+                filter_overlong=args.filter_overlong,
+                include_thinking_kwargs=not nothink_pinned,
+            )
         )
-    )
 
-    trainer = SFTTrainer(
-        model=model,
-        processing_class=tokenizer,
-        train_dataset=dataset,
-        eval_dataset=dataset,
-        args=SFTConfig(
-            output_dir=str(output / "trainer"),
-            assistant_only_loss=True,
-            completion_only_loss=True,
-            max_length=cfg.max_seq_length,
-            packing=False,
-            per_device_eval_batch_size=cfg.eval_bs,
-            bf16=use_bf16,
-            fp16=not use_bf16,
-            report_to="none",
-        ),
-    )
+        trainer = SFTTrainer(
+            model=model,
+            processing_class=tokenizer,
+            train_dataset=dataset,
+            eval_dataset=dataset,
+            args=SFTConfig(
+                output_dir=str(output / "trainer"),
+                assistant_only_loss=True,
+                completion_only_loss=False,
+                max_length=cfg.max_seq_length,
+                packing=False,
+                per_device_eval_batch_size=cfg.eval_bs,
+                bf16=use_bf16,
+                fp16=not use_bf16,
+                report_to="none",
+            ),
+        )
+    finally:
+        if orig_chat_template is not None:
+            tokenizer.chat_template = orig_chat_template
 
     loss = trainer.evaluate()["eval_loss"]
     generation = evaluate_generation(
