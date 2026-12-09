@@ -69,6 +69,69 @@ class HpcRunnerTests(unittest.TestCase):
         trial["evaluation_weights"] = "best_checkpoint"
         self.assertFalse(run_hpc.is_valid_screening_trial(trial, 20))
 
+    def test_merge_forwards_public_and_upload_only_and_updates_visibility(self):
+        import os
+        import tempfile
+        import types
+        from unittest import mock
+        import merge_and_push
+
+        captured = []
+        args = run_hpc.build_parser().parse_args([
+            "merge",
+            "--output-dir", "outputs/merged_b300_16bit",
+            "--push-repo", "aitf-ub-b2-2026/ub-sr-all-sft",
+            "--public",
+            "--upload-only",
+        ])
+        with mock.patch.object(run_hpc, "run", side_effect=lambda cmd: captured.append(cmd)):
+            run_hpc.cmd_merge(args)
+        cmd = captured[0]
+        self.assertIn("--public", cmd)
+        self.assertIn("--upload-only", cmd)
+        self.assertNotIn("--adapter", cmd)
+
+        events = []
+
+        class _FakeHfApi:
+            def __init__(self, token=None):
+                events.append(("init", token))
+
+            def create_repo(self, repo_id, repo_type="model", private=True, exist_ok=False):
+                events.append(("create_repo", repo_id, private, exist_ok))
+
+            def update_repo_settings(self, repo_id, private=None, repo_type="model"):
+                events.append(("update_repo_settings", repo_id, private, repo_type))
+
+            def upload_folder(self, folder_path, repo_id, repo_type="model", commit_message=""):
+                events.append(("upload_folder", Path(folder_path).name, repo_id))
+
+        fake_hf = types.SimpleNamespace(HfApi=_FakeHfApi)
+        with tempfile.TemporaryDirectory() as tmp:
+            merged_dir = Path(tmp) / "merged_b300_16bit"
+            merged_dir.mkdir()
+            (merged_dir / "config.json").write_text("{}", encoding="utf-8")
+            with (
+                mock.patch.dict(sys.modules, {"huggingface_hub": fake_hf}),
+                mock.patch.dict(os.environ, {"HF_TOKEN": "hf_test_token_123"}, clear=False),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "merge_and_push.py",
+                        "--output-dir", str(merged_dir),
+                        "--push-repo", "aitf-ub-b2-2026/ub-sr-all-sft",
+                        "--public",
+                        "--upload-only",
+                    ],
+                ),
+            ):
+                merge_and_push.main()
+
+        self.assertIn(("create_repo", "aitf-ub-b2-2026/ub-sr-all-sft", False, True), events)
+        self.assertIn(("update_repo_settings", "aitf-ub-b2-2026/ub-sr-all-sft", False, "model"), events)
+        self.assertIn(("upload_folder", "merged_b300_16bit", "aitf-ub-b2-2026/ub-sr-all-sft"), events)
+
 
 if __name__ == "__main__":
     unittest.main()
