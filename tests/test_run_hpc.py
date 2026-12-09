@@ -17,8 +17,8 @@ class HpcRunnerTests(unittest.TestCase):
 
     def test_profiles_b300_and_small_gpu_defaults(self):
         b300 = config.ContentExpertConfig(profile="b300")
-        self.assertEqual(b300.micro_bs, 16)
-        self.assertEqual(b300.grad_acc, 2)
+        self.assertEqual(b300.micro_bs, 8)
+        self.assertEqual(b300.grad_acc, 4)
         self.assertEqual(b300.micro_bs * b300.grad_acc, 32)
         self.assertEqual(b300.optim, "adamw_torch_fused")
         self.assertTrue(b300.require_bf16)
