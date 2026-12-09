@@ -89,6 +89,7 @@ fi
 
 echo "[3/4] Menginstall dependencies dari requirements.txt..."
 pip_install -r "$REPO_ROOT/requirements.txt"
+pip_install --upgrade --no-deps "unsloth>=2026.12.5"
 
 if [[ "$INSTALL_KERNEL" == "1" ]]; then
   echo "[4/4] Mendaftarkan kernel JupyterLab: $KERNEL_NAME ($DISPLAY_NAME)..."
