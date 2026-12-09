@@ -422,6 +422,10 @@ Catatan alternatif:
 2. **Output lokal `outputs/runs/<run_name>/`:** pastikan terbentuk `checkpoints/checkpoint-5`, `checkpoints/checkpoint-10`, `best_adapter/`, `validation_metrics.json`, `validation_generation_samples.jsonl`, dan `wandb_run_id.txt`.
 3. **Dashboard W&B & Repo HF Mirror:** pastikan muncul grafik `train/loss`, `eval/loss`, `train/learning_rate`, `train/grad_norm`, metrik `validation_generation/*`, tabel `validation_generation/samples`, Artifact `ckpt-...-5` & `ckpt-...-10`, serta folder `runs/<run_name>/` di HF Mirror.
 4. *(Opsional sebelum full run)*: uji `5` step memakai model asli dengan `bash scripts/run_b300.sh --fg --max-steps 5 --eval-steps 5 --skip-generation-eval --run-name bench-b300` (bisa bandingkan default `8 x 4` vs dengan `--no-gradient-checkpointing` atau `--micro-bs 16 --grad-acc 2`) untuk memantau kecepatan per step dan `peak VRAM` B300.
+5. *(Opsional)* uji cepat `evaluate.py` pada subset seimbang (`15` percakapan mencakup seluruh task `tim2` & `tim5`) beserta `BERTScore` dan tabel/metrik `test/*` di W&B:
+   ```bash
+   nohup .venv/bin/python -u src/evaluate.py --prepared-dir data/prepared --adapter outputs/runs/<nama_run_smoke>/best_adapter --output-dir outputs/eval_smoke_check --profile b300 --max-test-rows 15 --generation-samples 15 --run-name eval-smoke-b300 --wandb-project aitf-sr-sft-smoke > logs/eval_smoke_check.log 2>&1 < /dev/null &
+   ```
 
 ---
 
@@ -478,7 +482,7 @@ Pantau log merge:
 ```bash
 tail -F logs/merge_b300.log
 ```
-*(Catatan: pada `evaluate`, tambahkan `--generation-samples 200` atau `--skip-bertscore` sebelum `>` jika ingin lebih cepat; jangan ubah batas generasi bila ingin tetap tanpa crop.)*
+*(Catatan: pada `evaluate`, tambahkan `--generation-samples 200` atau `--skip-bertscore` sebelum `>` jika ingin lebih cepat pada `2.110` baris penuh; `--max-test-rows 15` hanya dipakai untuk smoke test cepat dan jangan dipakai untuk evaluasi akhir; jangan ubah batas generasi bila ingin tetap tanpa crop.)*
 
 ---
 
