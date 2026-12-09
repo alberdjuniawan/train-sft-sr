@@ -7,12 +7,12 @@ import os
 from pathlib import Path
 
 try:
-    from .config import ContentExpertConfig, HARDWARE_PROFILES, setup_cuda_and_precision
+    from .config import ContentExpertConfig, HARDWARE_PROFILES, resolve_hf_token, setup_cuda_and_precision
     from .model_setup import load_model_and_tokenizer
     from .rclone_sync import is_rclone_available, _remote_join, _run_rclone
     from .train import load_dotenv_if_present
 except ImportError:
-    from config import ContentExpertConfig, HARDWARE_PROFILES, setup_cuda_and_precision
+    from config import ContentExpertConfig, HARDWARE_PROFILES, resolve_hf_token, setup_cuda_and_precision
     from model_setup import load_model_and_tokenizer
     from rclone_sync import is_rclone_available, _remote_join, _run_rclone
     from train import load_dotenv_if_present
@@ -49,9 +49,9 @@ def main() -> None:
     if args.push_repo:
         from huggingface_hub import HfApi
 
-        token = os.environ.get("HF_TOKEN")
+        token = resolve_hf_token()
         if not token:
-            raise RuntimeError("HF_TOKEN diperlukan untuk push ke Hugging Face")
+            raise RuntimeError("Login HF (`hf auth login`) atau HF_TOKEN diperlukan untuk push ke Hugging Face")
         api = HfApi(token=token)
         api.create_repo(repo_id=args.push_repo, repo_type="model", private=args.private, exist_ok=True)
         api.upload_folder(
