@@ -30,7 +30,6 @@ PROFILE="${PROFILE:-b300}"
 RCLONE_REMOTE_DEST="${RCLONE_REMOTE_DEST:-}"
 RCLONE_BWLIMIT="${RCLONE_BWLIMIT:-}"
 RCLONE_LOG_INTERVAL="${RCLONE_LOG_INTERVAL:-180}"
-WANDB_MODE="${WANDB_MODE:-online}"
 SKIP_PRETOKENIZE="${SKIP_PRETOKENIZE:-0}"
 
 IS_FG=0
@@ -137,7 +136,6 @@ CMD=(
   --output-dir "$OUTPUT_DIR"
   --profile "$PROFILE"
   --run-name "$RUN_NAME"
-  --wandb-mode "$WANDB_MODE"
   --rclone-log-interval "$RCLONE_LOG_INTERVAL"
   --log-file "$LOG_FILE"
 )
