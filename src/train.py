@@ -369,6 +369,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def log_validation_generation(generation: dict, samples_path: Path, wandb_mod: object, flatten_fn) -> None:
+    """Log flattened validation generation metrics and saved prediction samples table to W&B."""
+    flat = {"validation_generation/" + k: v for k, v in flatten_fn(generation).items()}
+    if flat:
+        wandb_mod.log(flat)
+    if samples_path.is_file() and hasattr(wandb_mod, "Table"):
+        columns = [
+            "sample_id", "source", "task", "status",
+            "reference", "prediction", "output_tokens", "generation_latency_seconds",
+        ]
+        rows = []
+        for line in samples_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            rows.append([item.get(col) for col in columns])
+        if rows:
+            wandb_mod.log({"validation_generation/samples": wandb_mod.Table(columns=columns, data=rows)})
+
+
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     load_dotenv_if_present(repo_root)
@@ -762,16 +782,24 @@ def main() -> None:
         )
 
         try:
-            from .evaluate import evaluate_generation
+            from .evaluate import evaluate_generation, flatten_metrics
         except ImportError:
-            from evaluate import evaluate_generation
+            from evaluate import evaluate_generation, flatten_metrics
 
         generation = {}
+        val_pred_path = Path(cfg.work_dir) / "validation_generation_samples.jsonl"
         if not args.skip_generation_eval:
+            if val_pred_path.exists():
+                val_pred_path.unlink()
             generation = evaluate_generation(
-                model, tokenizer, val_rows, cfg.max_seq_length, limit=20 if not args.smoke_test else 4
+                model,
+                tokenizer,
+                val_rows,
+                cfg.max_seq_length,
+                limit=20 if not args.smoke_test else 4,
+                predictions_path=val_pred_path,
             )
-            wandb.log({"validation_generation/" + k: v for k, v in generation.items()})
+            log_validation_generation(generation, val_pred_path, wandb, flatten_metrics)
 
         Path(cfg.work_dir, "validation_metrics.json").write_text(
             json.dumps({
@@ -785,6 +813,7 @@ def main() -> None:
                 "max_seq_length": cfg.max_seq_length,
                 "evaluation_weights": "final" if args.final_weights else "best_checkpoint",
                 "peak_vram_gb": peak_vram_gb,
+                **({"generation_samples_file": val_pred_path.name} if val_pred_path.is_file() else {}),
                 **generation,
             }, indent=2),
             encoding="utf-8",
