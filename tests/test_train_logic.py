@@ -192,6 +192,46 @@ class TrainLogicTests(unittest.TestCase):
                 self.assertEqual(project, "aitf-sr5-sft")
                 self.assertEqual(entity, "nevadakenzie-brawijaya-university")
 
+    def test_log_validation_generation_flattens_metrics_and_logs_samples_table(self):
+        import evaluate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            samples_path = Path(tmp) / "validation_generation_samples.jsonl"
+            samples_path.write_text(
+                json.dumps({
+                    "sample_id": "s1",
+                    "source": "tim2",
+                    "task": "flashcard",
+                    "status": "generated",
+                    "reference": "ref",
+                    "prediction": "pred",
+                    "output_tokens": 12,
+                    "generation_latency_seconds": 0.4,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            logged = []
+
+            class FakeTable:
+                def __init__(self, columns, data):
+                    self.columns = columns
+                    self.data = data
+
+            class FakeWandb:
+                Table = FakeTable
+
+                @staticmethod
+                def log(payload):
+                    logged.append(payload)
+
+            gen = {"rougeL": 0.5, "inference": {"overall": {"output_tokens_per_second": 30.0}}}
+            train.log_validation_generation(gen, samples_path, FakeWandb(), evaluate.flatten_metrics)
+            self.assertEqual(logged[0]["validation_generation/rougeL"], 0.5)
+            self.assertEqual(logged[0]["validation_generation/inference/overall/output_tokens_per_second"], 30.0)
+            table = logged[1]["validation_generation/samples"]
+            self.assertEqual(table.data[0][0], "s1")
+            self.assertEqual(table.data[0][5], "pred")
+
 
 if __name__ == "__main__":
     unittest.main()
