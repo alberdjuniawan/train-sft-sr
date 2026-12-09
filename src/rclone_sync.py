@@ -238,7 +238,12 @@ def rclone_sync_run_files(
     if not remote_dest or not is_rclone_available():
         return []
     synced: list[str] = []
-    for filename in ("wandb_run_id.txt", "trainer_log_history.json", "validation_metrics.json"):
+    for filename in (
+        "wandb_run_id.txt",
+        "trainer_log_history.json",
+        "validation_metrics.json",
+        "validation_generation_samples.jsonl",
+    ):
         local_file = work_dir / filename
         if local_file.is_file():
             dst = _remote_join(remote_dest, run_name, filename)
