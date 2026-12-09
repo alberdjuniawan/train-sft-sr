@@ -178,15 +178,15 @@ bash scripts/run_smoke_small_gpu.sh
      │    └─ tulis MANIFEST.json + sync log/wandb_run_id.txt -> pangkas remote maks 5
      ├─ W&B Artifacts (fixed aktif via src/config.py)
      │    └─ upload ckpt-<run_name>-<step> (alias latest, step-N, best) -> cek COMMITTED -> maks 5
-     └─ HF Mirror (opsional jika HF_MIRROR_REPOS diisi & token/login HF aktif)
-          └─ upload_folder -> cek list_repo_tree -> MANIFEST.json -> pangkas maks 5
+     └─ HF Mirror (jika HF_MIRROR_REPOS diisi & token/login HF aktif)
+          └─ upload_folder -> cek list_repo_tree -> 1 commit MANIFEST.json + wandb_run_id.txt + pangkas maks 5
 
 [B] BACKGROUND & SHUTDOWN
-  • PeriodicRcloneLogSync tiap 180 detik (RCLONE_LOG_INTERVAL) sync log & wandb_run_id.txt ke Drive.
+  • PeriodicRcloneLogSync tiap 180 detik (jika RCLONE_REMOTE_DEST diisi) sync log & wandb_run_id.txt ke Drive.
   • Saat selesai / kena SIGINT/SIGTERM: flush akhir log, wandb_run_id.txt, metrik, & best_adapter/.
 
 [C] SAAT --resume (Lokal atau Pindah Node Baru)
-  1. Pulihkan wandb_run_id.txt dari Drive (bila hilang lokal) -> sambung run W&B yang sama.
+  1. Pulihkan wandb_run_id.txt dari Drive atau HF Mirror (bila hilang lokal) -> sambung run W&B yang sama.
   2. Pindai checkpoint lengkap lintas Lokal, rclone Drive, HF Mirror, & W&B Artifacts.
   3. Ambil global_step tertinggi (tie-break: local > drive > rclone > hf > wandb).
   4. Ikut unduh best_model_checkpoint jika berbeda step & tulis ulang path-nya ke lokal.
