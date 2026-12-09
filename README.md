@@ -1,4 +1,4 @@
-# UB-SR-05 SFT Training Pipeline: NVIDIA B300 & Multi-GPU
+# SFT SR (UB-SR-02 + UB-SR-05) Training Pipeline: NVIDIA B300 & Multi-GPU
 
 Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/final/all.jsonl`) dan **Tim 5** (`sft_final_tim5_emosiConv_clean.jsonl`), dirancang agar:
 - Optimal di **HPC NVIDIA B300** (`288 GB` HBM3e), sekaligus bisa di-**smoke test di GPU kecil** (`small_gpu`, otomatis fallback `FP16` bila GPU belum mendukung `BF16`).
@@ -10,7 +10,7 @@ Repositori terintegrasi untuk SFT campuran dataset **Tim 2** (`ub-sr-02-sft/fina
 ## 1. Struktur Repositori
 
 ```text
-ub-sr-05-b300-sft/
+train-sft-sr/
 ├── .env.example                 # Template token HF, W&B, dan RCLONE_REMOTE_DEST
 ├── .gitignore                   # Abaikan *.jsonl, *.jsonl.gz, tokenized_cache/, outputs/, logs/, .env
 ├── requirements.txt             # Dependensi HPC (unsloth, fla, transformers 5.18, trl 1.14.1, peft, wandb, dll.)
@@ -209,9 +209,9 @@ Panduan ini bisa diikuti berurutan dari nol untuk mencoba **smoke test di HPC A1
    ```
 2. **Transfer `data/prepared/`** (karena `.gitignore` mengecualikan file `.jsonl.gz` dari Git, pilih salah satu cara berikut):
    - **Opsi A (`rsync` langsung dari laptop, paling cepat):**
-     Jalankan dari terminal **laptop**:
+     Jalankan dari dalam folder repo **laptop**:
      ```bash
-     rsync -avP ub-sr-05-b300-sft/data/prepared/ user@hpc:/path/ke/train-sft-sr/data/prepared/
+     rsync -avP data/prepared/ user@hpc:/path/ke/train-sft-sr/data/prepared/
      ```
    - **Opsi B (via repo dataset private Hugging Face):**
      Di **laptop** (sekali saja):
