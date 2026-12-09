@@ -42,6 +42,21 @@ class RcloneSyncTests(unittest.TestCase):
             self.assertTrue(restored)
             self.assertEqual((work_dir / "wandb_run_id.txt").read_text(encoding="utf-8"), "abc123runid")
 
+    def test_sync_run_files_includes_validation_generation_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            for name in ("wandb_run_id.txt", "validation_metrics.json", "validation_generation_samples.jsonl"):
+                (work_dir / name).write_text("{}", encoding="utf-8")
+
+            with mock.patch.object(rclone_sync, "is_rclone_available", return_value=True):
+                with mock.patch.object(
+                    rclone_sync,
+                    "_run_rclone",
+                    return_value=subprocess.CompletedProcess(["rclone"], 0, stdout="", stderr=""),
+                ):
+                    synced = rclone_sync.rclone_sync_run_files(work_dir, "gdrive:B300", "run1")
+            self.assertIn("validation_generation_samples.jsonl", synced)
+
 
 if __name__ == "__main__":
     unittest.main()
