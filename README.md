@@ -199,40 +199,44 @@ bash scripts/run_smoke_small_gpu.sh
 
 ---
 
-## 7. Tata Cara Lengkap Dari Awal Sampai Akhir (HPC A100 Smoke Test & HPC B300)
+## 7. Tata Cara Lengkap di HPC B300 (Dari Nol, Smoke Test, sampai Full Training)
 
-Panduan ini bisa diikuti berurutan dari nol untuk mencoba **smoke test di HPC A100** terlebih dahulu lalu lanjut ke **full training di HPC B300** (termasuk HPC milik pemerintah tanpa `wandb login`/`hf auth login` di `$HOME`).
+Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smoke test**, **full training**, **evaluasi**, dan **merge** (berlaku juga untuk A100 maupun HPC pemerintah tanpa `wandb login`/`hf auth login` di `$HOME`).
 
 ---
 
-### Langkah 1: Clone Repositori & Pindahkan Dataset `data/prepared/` (`431 MB`)
+### Langkah 1: Clone Repositori & Siapkan `.env` (Plus Dataset `data/prepared/`)
 
-1. **Di HPC**, clone repositori terlebih dahulu:
+1. **Di node B300**, clone repositori terlebih dahulu:
    ```bash
    git clone https://github.com/alberdjuniawan/train-sft-sr.git
    cd train-sft-sr
    ```
-2. **Transfer `data/prepared/`** (karena `.gitignore` mengecualikan file `.jsonl.gz` dari Git, pilih salah satu cara berikut):
-   - **Opsi A (`rsync` langsung dari laptop, paling cepat):**
-     Jalankan dari dalam folder repo **laptop**:
+2. **Pasang `.env` dari laptop (cara tercepat):**
+   Salin file `.env` yang sudah dikonfigurasi dari laptop ke root folder `train-sft-sr` di B300 lalu kunci izinnya:
+   ```bash
+   chmod 600 .env
+   ```
+   Pastikan isi utama `.env` lengkap:
+   - `HF_TOKEN=...`
+   - `WANDB_API_KEY=...`, `WANDB_BASE_URL=...`, `WANDB_ENTITY=...`, `WANDB_PROJECT=...`
+   - `HF_PREPARED_REPO=<user>/<repo_dataset_prepared>`
+   - `HF_MIRROR_REPOS=<user>/<repo_checkpoint_mirror>`
+   - `RCLONE_REMOTE_DEST=` (biarkan kosong jika checkpoint cukup ke lokal + HF Mirror + W&B Artifacts)
+3. **Transfer `data/prepared/` (`431 MB`):**
+   - **Otomatis lewat `run_b300.sh` (paling praktis):** jika `HF_PREPARED_REPO` terisi di `.env`, skrip [`scripts/run_b300.sh`](scripts/run_b300.sh) otomatis mengunduh `data/prepared/` pada run pertama saat folder tersebut belum ada.
+   - **Manual lewat HF Dataset CLI (opsional):**
+     ```bash
+     set -a && source .env && set +a
+     python3 src/hf_data_sync.py download \
+       --repo "$HF_PREPARED_REPO" \
+       --output-dir data/prepared
+     ```
+   - **Atau `rsync` langsung dari laptop:**
      ```bash
      rsync -avP data/prepared/ user@hpc:/path/ke/train-sft-sr/data/prepared/
      ```
-   - **Opsi B (via repo dataset private Hugging Face):**
-     Di **laptop** (sekali saja):
-     ```bash
-     export HF_TOKEN="hf_xxxxxxxxxxxxxxxxx"
-     python3 src/hf_data_sync.py upload \
-       --prepared-dir data/prepared \
-       --repo <org_atau_user>/<repo_prepared>
-     ```
-     Lalu di **HPC** (pakai login CLI `hf` yang sudah ada, atau `export HF_TOKEN=...` dulu):
-     ```bash
-     python3 src/hf_data_sync.py download \
-       --repo <org_atau_user>/<repo_prepared> \
-       --output-dir data/prepared
-     ```
-3. Pastikan file dataset siap:
+4. Pastikan file dataset siap (jika diunduh manual):
    ```bash
    ls -lh data/prepared/manifest.json data/prepared/*.jsonl.gz
    ```
@@ -263,7 +267,7 @@ source .venv/bin/activate
 
 ---
 
-### Langkah 3: Kredensial HF & W&B (Pilih Sesuai Lingkungan HPC)
+### Langkah 3: Kredensial HF & W&B (Lewati Jika `.env` Sudah Disalin di Langkah 1)
 
 Pipeline mendahulukan environment variable (`HF_TOKEN`, `WANDB_API_KEY`) jika diisi, lalu otomatis fallback ke login CLI (`~/.cache/huggingface/token` dan `~/.netrc`).
 
@@ -303,9 +307,9 @@ Agar tidak meninggalkan token di `~/.netrc` atau `~/.cache/huggingface/token` di
 
 ---
 
-### Langkah 4: Setup `rclone` Google Drive Headless (Opsional untuk Smoke, Sangat Disarankan untuk B300)
+### Langkah 4: Setup `rclone` Google Drive Headless (Opsional jika Sudah Pakai HF Mirror + W&B Artifacts)
 
-Lewati langkah ini jika sementara hanya ingin menguji **smoke test + grafik W&B** di A100 dulu. Untuk full run B300 agar checkpoint aman dari node preempt/putus:
+Lewati langkah ini jika backup checkpoint sudah cukup memakai **HF Mirror (`HF_MIRROR_REPOS`) + W&B Artifacts** (lebih cepat dan tidak perlu login Google Drive di node B300). Aktifkan langkah ini hanya jika tetap menginginkan salinan tambahan ke Google Drive:
 
 1. Install `rclone` ke user space jika belum terpasang (tanpa `sudo`):
    ```bash
@@ -348,59 +352,58 @@ Pastikan output menampilkan:
 
 ---
 
-### Langkah 6: Jalankan Smoke Test Nyata di HPC A100 (Cek Pipeline + Grafik W&B)
+### Langkah 6: Smoke Test Cepat di HPC B300 (Cek Pipeline, HF Mirror, Resume, & Grafik W&B)
 
-Untuk menguji pipeline penuh secara cepat di **HPC A100** (`Qwen/Qwen3.5-0.8B`, `16` train / `8` val seimbang antar-task, `10` optimizer step, `eval_steps=5`, tidak merusak cache full training B300):
+Sebelum memulai full training ribuan step, lakukan smoke test singkat di **B300** (`Qwen/Qwen3.5-0.8B`, `16` train / `8` val seimbang antar-task, `10` optimizer step, `eval_steps=5`, tidak mengganggu cache model full training). Estimasi waktu eksekusi smoke test saja sekitar `1-3` menit (atau `4-8` menit bila dihitung dari node baru termasuk `.venv` dan unduh `data/prepared/`):
 
 ```bash
-bash scripts/run_smoke_small_gpu.sh --profile a100
+# Direkomendasikan: jalankan lewat run_b300.sh agar alur identik dengan full run
+# (otomatis unduh data/prepared jika belum ada, pakai nohup + log, & push HF Mirror + W&B)
+bash scripts/run_b300.sh \
+  --smoke-test \
+  --smoke-filter-overlong \
+  --max-length 4096 \
+  --wandb-project "${WANDB_PROJECT:-aitf-sr5-sft}-smoke" \
+  --run-name "smoke-b300-$(date +%Y%m%d-%H%M%S)"
+
+# Pantau log real-time:
+tail -F logs/smoke-b300-*.log
 ```
 
-Variasi lain yang sering dipakai:
-```bash
-# GPU lebih kecil (T4 / L4 / V100):
-bash scripts/run_smoke_small_gpu.sh
-
-# Smoke test A100 sekaligus menguji backup rclone ke Google Drive:
-RCLONE_REMOTE_DEST=gdrive:AITF_SMOKE bash scripts/run_smoke_small_gpu.sh --profile a100
-
-# Override jumlah step/sampel jika ingin melihat kurva lebih panjang di W&B:
-bash scripts/run_smoke_small_gpu.sh --profile a100 --max-train-records 32 --max-steps 20 --max-length 8192
-```
+Catatan alternatif:
+- Jika memakai `bash scripts/run_smoke_small_gpu.sh --profile b300` (atau `--profile a100` / default T4), pastikan `data/prepared/` sudah diunduh lebih dulu (`hf_data_sync.py download`) karena `run_smoke_small_gpu.sh` tidak mengunduh dataset otomatis.
+- Bila `WANDB_PROJECT` di `.env` diisi (mis. `aitf-sr-sft`), flag `--wandb-project "...-smoke"` menjaga metrik smoke test terpisah dari dashboard full run.
 
 **Checklist verifikasi setelah smoke test selesai:**
-1. **Log terminal / `logs/smoke-a100-*.log`:** pastikan muncul `Reuse cache` / `Tokenizing shard`, mask `assistant_only_loss` valid, penyimpanan `checkpoint-5` & `checkpoint-10`, lalu `Training selesai`.
-2. **Output lokal `outputs/smoke/<run_name>/`:** pastikan terbentuk `checkpoints/checkpoint-5`, `checkpoints/checkpoint-10`, `best_adapter/`, `validation_metrics.json`, `validation_generation_samples.jsonl`, dan `wandb_run_id.txt`.
-3. **Dashboard W&B (project `aitf-sr5-sft-smoke`):** pastikan grafik `train/loss`, `eval/loss`, `train/learning_rate`, `train/grad_norm`, metrik `validation_generation/*`, serta tab **Artifacts** (`ckpt-<run_name>-5`, `ckpt-<run_name>-10`) muncul online.
-4. *(Opsional uji resume sebelum sewa B300)*: jalankan lagi `src/train.py` dengan `--run-name <run_name_smoke_tadi> --resume` setelah menghapus sebagian checkpoint lokal untuk membuktikan auto-recovery W&B / `rclone` berjalan.
+1. **Log `logs/smoke-b300-*.log`:** pastikan muncul `FLA dispatch: fla.ops.gated_delta_rule`, `Tokenizing shard` / `Reuse cache`, mask `assistant_only_loss` valid, `[CKPT_SUCCESS][local]`, `[CKPT_SUCCESS][hf_1]`, `[CKPT_SUCCESS][wandb_artifact]`, lalu `Training selesai`.
+2. **Output lokal `outputs/runs/<run_name>/`:** pastikan terbentuk `checkpoints/checkpoint-5`, `checkpoints/checkpoint-10`, `best_adapter/`, `validation_metrics.json`, `validation_generation_samples.jsonl`, dan `wandb_run_id.txt`.
+3. **Dashboard W&B & Repo HF Mirror:** pastikan muncul grafik `train/loss`, `eval/loss`, `train/learning_rate`, `train/grad_norm`, metrik `validation_generation/*`, tabel `validation_generation/samples`, Artifact `ckpt-...-5` & `ckpt-...-10`, serta folder `runs/<run_name>/` di HF Mirror.
+4. *(Opsional sebelum full run)*: uji `5` step memakai model asli dengan `bash scripts/run_b300.sh --fg --max-steps 5 --eval-steps 5 --skip-generation-eval --run-name bench-b300` (bisa bandingkan default `8 x 4` vs dengan `--no-gradient-checkpointing` atau `--micro-bs 16 --grad-acc 2`) untuk memantau kecepatan per step dan `peak VRAM` B300.
 
 ---
 
 ### Langkah 7: Full Training & Auto-Resume di HPC B300
 
-Setelah smoke test lulus dan kamu sudah masuk di node **B300**:
+Setelah smoke test lulus di node **B300**:
 
-1. Pastikan dataset `data/prepared/`, `.venv`, kredensial env (`HF_TOKEN`, `WANDB_API_KEY`), dan `RCLONE_REMOTE_DEST` (bila backup Drive aktif) sudah siap lewat `bash scripts/setup_env.sh`.
+1. Pastikan `.env`, `.venv`, dan `data/prepared/` siap lewat `bash scripts/setup_env.sh` (`BF16: True`, `HF auth: OK`, `W&B auth: OK`).
 2. Jalankan full training:
    ```bash
-   # Opsi 1: Mode background (pakai nohup + flock lock, aman jika SSH terputus)
+   # Opsi 1 (disarankan untuk sesi SSH): mode background dengan nohup + flock lock bawaan
    bash scripts/run_b300.sh
    tail -F logs/sft-mixed-tim2-tim5-b300.log
 
-   # Opsi 2: Mode foreground (untuk dijalankan di dalam job script sbatch SLURM)
+   # Opsi 2: mode foreground (untuk job script sbatch SLURM atau melihat langsung di terminal)
    bash scripts/run_b300.sh --fg
    ```
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
-   - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada (mis. dari laptop atau run sebelumnya), tahap ini langsung *reuse*.
-   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B **`aitf-sr5-sft`**, sync checkpoint ke `rclone` tiap `50` step, sync log berkala tiap `180` detik, dan flush log + metadata saat proses berhenti.
-4. **Jika job mati atau pindah node B300 (`--resume` otomatis):**
-   - Di node yang sama: jalankan ulang `bash scripts/run_b300.sh` (atau `bash scripts/run_b300.sh --fg`). Skrip mendeteksi checkpoint di lokal atau di `RCLONE_REMOTE_DEST` dan otomatis menambahkan `--resume` serta menyambung ID run W&B yang sama.
-   - Cek status backup manual kapan saja lewat:
-     ```bash
-     bash scripts/sync_rclone.sh status
-     # Manual tarik/dorong jika pindah node baru tanpa state lokal:
-     # bash scripts/sync_rclone.sh pull
-     ```
+   - **Auto-download dataset:** jika `data/prepared/manifest.json` belum ada dan `HF_PREPARED_REPO` terisi, dataset langsung diunduh dari Hugging Face.
+   - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada, tahap ini langsung *reuse*.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=4`, eff. `32`, `9.274` step, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B (sesuai `WANDB_PROJECT` / default `aitf-sr5-sft`), sync checkpoint tiap `50` step ke lokal + HF Mirror (`HF_MIRROR_REPOS`) + `rclone` (jika `RCLONE_REMOTE_DEST` diisi), serta menyimpan `validation_generation_samples.jsonl` dan upload akhir `best_adapter/` ke HF Mirror.
+4. **Jika job terhenti atau pindah node B300 baru (`--resume` otomatis):**
+   - **Di node yang sama:** jalankan ulang `bash scripts/run_b300.sh` (atau `--fg`). Skrip mendeteksi checkpoint lokal / `HF_MIRROR_REPOS` / `RCLONE_REMOTE_DEST` dan otomatis menyertakan `--resume`.
+   - **Jika pindah ke node B300 baru:** cukup `git clone`, salin `.env`, buat `.venv` (`scripts/create_venv_hpc.sh`), lalu jalankan `bash scripts/run_b300.sh`. Skrip otomatis mengunduh `data/prepared/` (jika `HF_PREPARED_REPO` diset), mendeteksi checkpoint di `HF_MIRROR_REPOS` (via `hf_has_checkpoints()`), memulihkan `wandb_run_id.txt` & checkpoint tertinggi, lalu melanjutkan training di run W&B yang sama.
+   - *(Opsional jika memakai Drive `rclone`)*: cek status lewat `bash scripts/sync_rclone.sh status` atau tarik manual via `bash scripts/sync_rclone.sh pull`.
 
 ---
 
