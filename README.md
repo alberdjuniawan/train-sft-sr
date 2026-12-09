@@ -85,7 +85,7 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
         ▼
 [4. FULL TRAINING DI B300: bash scripts/run_b300.sh]
   • Tahap 1 (--pretokenize-only): bangun Arrow cache ke NVMe lokal (dataset_num_proc=16) + tanda .complete
-  • Tahap 2 (train.py): BF16, adamw_torch_fused, micro_bs=8 x grad_acc=1 (eff_bs=8), eval_bs=8
+  • Tahap 2 (train.py): BF16, adamw_torch_fused, micro_bs=16 x grad_acc=2 (eff_bs=32, 9.274 step), eval_bs=8
   • Tiap 50 step: simpan lokal -> rclone Drive -> W&B Artifacts -> (opsional HF Mirror)
   • Tiap 180 detik (background): sync log & wandb_run_id.txt ke Drive
   • Jika job mati / pindah node: jalankan lagi bash scripts/run_b300.sh -> auto --resume
@@ -156,7 +156,7 @@ bash scripts/run_smoke_small_gpu.sh
 
 | Profil (`--profile`) | Model Default | Precision | `micro_bs × grad_acc` | `eval_bs` | Optimizer | FLA Dispatch | `dataset_num_proc` |
 |---|---|---|---:|---:|---|---|---:|
-| `b300` | `aitf-ub-b2-2026/ub-sr-all-cpt` | BF16 wajib | `8 × 1` (eff. `8`) | `8` | `adamw_torch_fused` | Wajib | `min(16, cpu)` |
+| `b300` | `aitf-ub-b2-2026/ub-sr-all-cpt` | BF16 wajib | `16 × 2` (eff. `32`) | `8` | `adamw_torch_fused` | Wajib | `min(16, cpu)` |
 | `a100` | `aitf-ub-b2-2026/ub-sr-all-cpt` | BF16 wajib | `2 × 4` (eff. `8`) | `2` | `adamw_8bit` | Wajib | `min(8, cpu)` |
 | `small_gpu` | `Qwen/Qwen3.5-0.8B` | Auto BF16 / FP16 | `1 × 4` (`1 × 2` smoke) | `1` | `adamw_8bit` | Opsional saat smoke | `min(4, cpu)` |
 
@@ -387,7 +387,7 @@ Setelah smoke test lulus dan kamu sudah masuk di node **B300**:
    ```
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
    - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada (mis. dari laptop atau run sebelumnya), tahap ini langsung *reuse*.
-   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=1`, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B **`aitf-sr5-sft`**, sync checkpoint ke `rclone` tiap `50` step, sync log berkala tiap `180` detik, dan flush log + metadata saat proses berhenti.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=16`, `grad_acc=2`, eff. `32`, `9.274` step, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B **`aitf-sr5-sft`**, sync checkpoint ke `rclone` tiap `50` step, sync log berkala tiap `180` detik, dan flush log + metadata saat proses berhenti.
 4. **Jika job mati atau pindah node B300 (`--resume` otomatis):**
    - Di node yang sama: jalankan ulang `bash scripts/run_b300.sh` (atau `bash scripts/run_b300.sh --fg`). Skrip mendeteksi checkpoint di lokal atau di `RCLONE_REMOTE_DEST` dan otomatis menambahkan `--resume` serta menyambung ID run W&B yang sama.
    - Cek status backup manual kapan saja lewat:
