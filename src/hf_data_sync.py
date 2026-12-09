@@ -10,9 +10,11 @@ from pathlib import Path
 try:
     from .config import resolve_hf_token
     from .data_pipeline import sha256_file
+    from .train import load_dotenv_if_present
 except ImportError:
     from config import resolve_hf_token
     from data_pipeline import sha256_file
+    from train import load_dotenv_if_present
 
 PREPARED_ARTIFACTS = (
     "train_conversations.jsonl.gz",
@@ -96,6 +98,7 @@ def download_prepared(
 
 
 def main() -> None:
+    load_dotenv_if_present(Path(__file__).resolve().parents[1])
     parser = argparse.ArgumentParser(description="Sinkronisasi dataset prepared ke/dari Hugging Face.")
     sub = parser.add_subparsers(dest="command", required=True)
 
