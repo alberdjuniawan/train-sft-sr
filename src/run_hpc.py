@@ -329,21 +329,43 @@ def cmd_train(args: argparse.Namespace) -> None:
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
+    if not args.adapter and not args.model and not (args.vllm_url and args.skip_loss):
+        raise ValueError("Berikan --adapter atau --model (atau gunakan --vllm-url bersama --skip-loss)")
     command = [
         sys.executable,
         "-u",
         str(SRC_DIR / "evaluate.py"),
         "--prepared-dir", str(args.prepared_dir.expanduser().resolve()),
-        "--adapter", str(args.adapter.expanduser().resolve()),
         "--output-dir", str(args.output_dir.expanduser().resolve()),
         "--profile", args.profile,
     ]
+    if args.adapter:
+        command.extend(("--adapter", str(args.adapter.expanduser().resolve())))
+    if args.model:
+        model_arg = Path(args.model).expanduser()
+        command.extend(("--model", str(model_arg.resolve()) if model_arg.exists() else args.model))
     if args.skip_bertscore:
         command.append("--skip-bertscore")
+    if args.bertscore_device != "auto":
+        command.extend(("--bertscore-device", args.bertscore_device))
+    if args.skip_loss:
+        command.append("--skip-loss")
+    if args.resume:
+        command.append("--resume")
     if args.max_length is not None:
         command.extend(("--max-length", str(args.max_length)))
+    if args.max_new_tokens is not None:
+        command.extend(("--max-new-tokens", str(args.max_new_tokens)))
     if args.generation_samples:
         command.extend(("--generation-samples", str(args.generation_samples)))
+    if args.generation_batch_size != 1:
+        command.extend(("--generation-batch-size", str(args.generation_batch_size)))
+    if args.vllm_url:
+        command.extend(("--vllm-url", args.vllm_url))
+    if args.vllm_model:
+        command.extend(("--vllm-model", args.vllm_model))
+    if args.vllm_concurrency != 16:
+        command.extend(("--vllm-concurrency", str(args.vllm_concurrency)))
     if args.max_test_rows is not None:
         command.extend(("--max-test-rows", str(args.max_test_rows)))
     if args.filter_overlong:
@@ -464,14 +486,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = commands.add_parser("evaluate", help="Evaluasi held-out test split")
     p.add_argument("--prepared-dir", type=Path, default=REPO_ROOT / "data/prepared")
-    p.add_argument("--adapter", type=Path, required=True)
+    p.add_argument("--adapter", type=Path, default=None)
+    p.add_argument("--model", default=None)
     p.add_argument("--output-dir", type=Path, default=REPO_ROOT / "outputs/eval")
     p.add_argument("--profile", choices=tuple(HARDWARE_PROFILES), default="b300")
     p.add_argument("--generation-samples", type=int, default=0)
+    p.add_argument("--generation-batch-size", type=int, default=1)
     p.add_argument("--max-test-rows", type=int, default=None)
     p.add_argument("--filter-overlong", action="store_true")
     p.add_argument("--max-length", type=int, default=None)
+    p.add_argument("--max-new-tokens", type=int, default=None)
     p.add_argument("--skip-bertscore", action="store_true")
+    p.add_argument("--bertscore-device", choices=("auto", "cuda", "cpu"), default="auto")
+    p.add_argument("--skip-loss", action="store_true")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--vllm-url", default=None)
+    p.add_argument("--vllm-model", default=None)
+    p.add_argument("--vllm-concurrency", type=int, default=16)
     p.add_argument("--run-name", default=None)
     p.add_argument("--wandb-project", default=None)
     p.add_argument("--wandb-entity", default=None)
