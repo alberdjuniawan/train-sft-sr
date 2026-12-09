@@ -86,7 +86,7 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
 [4. FULL TRAINING DI B300: bash scripts/run_b300.sh]
   • Tahap 1 (--pretokenize-only): bangun Arrow cache ke NVMe lokal (dataset_num_proc=16) + tanda .complete
   • Tahap 2 (train.py): BF16, adamw_torch_fused, micro_bs=8 x grad_acc=1 (eff_bs=8), eval_bs=8
-  • Tiap 100 step: simpan lokal -> rclone Drive -> W&B Artifacts -> (opsional HF Mirror)
+  • Tiap 50 step: simpan lokal -> rclone Drive -> W&B Artifacts -> (opsional HF Mirror)
   • Tiap 180 detik (background): sync log & wandb_run_id.txt ke Drive
   • Jika job mati / pindah node: jalankan lagi bash scripts/run_b300.sh -> auto --resume
 
@@ -167,7 +167,7 @@ bash scripts/run_smoke_small_gpu.sh
 ## 6. Flow Penyimpanan & Pemulihan Checkpoint
 
 ```text
-[A] TIAP 100 STEP (on_save)
+[A] TIAP 50 STEP (on_save)
   1. Simpan ke Disk Lokal NVMe: outputs/runs/<run_name>/checkpoints/checkpoint-<step>/
      └─ Verifikasi 7 file wajib > 0 byte & global_step == step
      └─ Rotasi lokal: sisakan maks 5 (1 best eval_loss + 4 terbaru)
@@ -387,7 +387,7 @@ Setelah smoke test lulus dan kamu sudah masuk di node **B300**:
    ```
 3. **Yang berjalan otomatis di dalam `run_b300.sh`:**
    - **Tahap 1 (`--pretokenize-only`):** memverifikasi checksum `manifest.json` lalu membangun Arrow `tokenized_cache/` ke disk lokal (`dataset_num_proc=16`, tanpa memotong 1 token pun pada `max_length=12288`). Jika cache lengkap sudah ada (mis. dari laptop atau run sebelumnya), tahap ini langsung *reuse*.
-   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=1`, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B **`aitf-sr5-sft`**, sync checkpoint ke `rclone` tiap `100` step, sync log berkala tiap `180` detik, dan flush log + metadata saat proses berhenti.
+   - **Tahap 2 (`train.py`):** training `aitf-ub-b2-2026/ub-sr-all-cpt` (`BF16`, `adamw_torch_fused`, `micro_bs=8`, `grad_acc=1`, `lora_r=32`, `lora_alpha=45`, `lr=4e-5`), mengirim metrik & checkpoint Artifacts ke project W&B **`aitf-sr5-sft`**, sync checkpoint ke `rclone` tiap `50` step, sync log berkala tiap `180` detik, dan flush log + metadata saat proses berhenti.
 4. **Jika job mati atau pindah node B300 (`--resume` otomatis):**
    - Di node yang sama: jalankan ulang `bash scripts/run_b300.sh` (atau `bash scripts/run_b300.sh --fg`). Skrip mendeteksi checkpoint di lokal atau di `RCLONE_REMOTE_DEST` dan otomatis menambahkan `--resume` serta menyambung ID run W&B yang sama.
    - Cek status backup manual kapan saja lewat:
