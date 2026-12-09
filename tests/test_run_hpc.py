@@ -21,6 +21,7 @@ class HpcRunnerTests(unittest.TestCase):
         self.assertEqual(b300.optim, "adamw_torch_fused")
         self.assertTrue(b300.require_bf16)
         self.assertTrue(b300.require_fla)
+        self.assertEqual(b300.eval_save_steps, 50)
         self.assertEqual(b300.wandb_base_url, "https://api.forge.coreweave.com")
         self.assertEqual(b300.wandb_entity, "nevadakenzie-brawijaya-university")
         self.assertEqual(b300.wandb_project, "aitf-sr5-sft")
