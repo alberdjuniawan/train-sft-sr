@@ -32,12 +32,17 @@ sys.path.insert(0, str(Path("src").resolve()))
 from config import _netrc_wandb_hosts, has_wandb_auth, resolve_hf_token
 
 print("Python:", sys.version.split()[0])
-for pkg in ("torch", "unsloth", "transformers", "trl", "peft", "datasets", "huggingface_hub", "wandb", "fla"):
+for pkg in ("torch", "unsloth", "unsloth_zoo", "transformers", "trl", "peft", "datasets", "huggingface_hub", "wandb", "fla"):
     try:
         mod = __import__(pkg)
-        print(f"  [OK] {pkg} == {getattr(mod, '__version__', 'installed')}")
+        ver = getattr(mod, "__version__", "installed")
+        print(f"  [OK] {pkg} == {ver}")
+        if pkg == "unsloth" and isinstance(ver, str) and ver[:4].isdigit() and int(ver[:4]) < 2026:
+            print("  [HINT] Unsloth versi lama terdeteksi; upgrade dengan: .venv/bin/python -m pip install --no-deps --upgrade 'unsloth>=2026.12.5'")
     except Exception as exc:
         print(f"  [WARN/MISSING] {pkg}: {exc}")
+        if pkg == "unsloth" and "auto_docstring" in str(exc):
+            print("  [HINT] Kemungkinan unsloth ter-downgrade ke 2025.x; jalankan: .venv/bin/python -m pip install --no-deps --upgrade 'unsloth>=2026.12.5' 'unsloth-zoo>=2026.12.4'")
 
 try:
     import torch
