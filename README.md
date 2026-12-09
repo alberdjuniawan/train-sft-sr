@@ -236,7 +236,7 @@ Panduan ini disusun berurutan dari node **B300** yang masih kosong hingga **smok
    chmod 600 .env
    ```
    Pastikan isi utama `.env` lengkap sesuai kebutuhan:
-   - `HF_TOKEN=...`
+   - `HF_TOKEN=...` *(jika memakai **fine-grained token**, pastikan selain izin Write ke `HF_MIRROR_REPOS` / `HF_PREPARED_REPO`, juga aktifkan izin **Read** ke repo private base model `aitf-ub-b2-2026/ub-sr-all-cpt` atau seluruh org `aitf-ub-b2-2026`)*
    - `WANDB_API_KEY=...`, `WANDB_BASE_URL=...`, `WANDB_ENTITY=...`, `WANDB_PROJECT=aitf-sr-sft` (atau nama project W&B tujuan)
    - `HF_PREPARED_REPO=<user>/<repo_dataset_prepared>`
    - `HF_MIRROR_REPOS=<user>/<repo_checkpoint_mirror>`
@@ -505,6 +505,7 @@ rm -rf outputs/.hf_home
 
 - **`ModuleNotFoundError: No module named 'huggingface_hub'` saat memanggil `hf_data_sync.py`:** Terjadi jika memakai `python3` sistem sebelum `.venv` dibuat/diaktifkan. Buat `.venv` lebih dahulu lewat `bash scripts/create_venv_hpc.sh`, lalu jalankan memakai `.venv/bin/python src/hf_data_sync.py download ...` (atau langsung jalankan `bash scripts/run_b300.sh` yang mengunduh dataset otomatis).
 - **`[WARN/MISSING] unsloth: name 'auto_docstring' is not defined`:** Terjadi bila resolver PyPI men-downgrade `unsloth` ke rilis `2025.x` karena batas metadata terhadap `torch 2.15`, `transformers 5.18.0`, atau `datasets 5.x`. Pastikan memakai `requirements.txt` & `scripts/create_venv_hpc.sh` terbaru, atau perbaiki langsung di `.venv` yang sudah ada dengan `.venv/bin/python -m pip install json5 nest-asyncio structlog tyro` diikuti `.venv/bin/python -m pip install --no-deps --upgrade "unsloth>=2026.12.5" "unsloth-zoo>=2026.12.4"`.
+- **`RuntimeError: Unsloth: Failed to load model ... aitf-ub-b2-2026/ub-sr-all-cpt is not a local folder ... If this is a private repository, make sure to pass a token`:** Terjadi karena `aitf-ub-b2-2026/ub-sr-all-cpt` adalah repo private organisasi `aitf-ub-b2-2026`, sedangkan fine-grained `HF_TOKEN` hanya diberi izin ke repo pribadi akun (sehingga smoke test `Qwen/Qwen3.5-0.8B` yang public bisa lolos, tetapi full run gagal). Edit fine-grained token di Hugging Face untuk menambahkan akses **Read** ke org `aitf-ub-b2-2026` / repo `aitf-ub-b2-2026/ub-sr-all-cpt` (atau pakai token HF dengan akses Read org tersebut), perbarui `.env`, lalu verifikasi lewat `bash scripts/setup_env.sh`.
 - **`AuthenticationError: WANDB_API_KEY invalid: API key must have 40+ characters`:** Biasanya `WANDB_API_KEY` di `.env` atau environment shell terpotong saat copy-paste atau masih placeholder. Cek panjang key dengan `set -a && source .env && set +a && printf "wandb_len=%s\n" "${#WANDB_API_KEY}"`, lalu isi penuh key W&B (>= 40 karakter) di `.env` atau salin ulang `.env` dari laptop.
 - **`Run ... sudah berjalan (PID=...)` / `lock ... masih dipegang proses lain`:** `run_b300.sh` memakai `flock` dan file `logs/<run_name>.pid` agar tidak ada dua proses training menimpa checkpoint yang sama. Cek proses aktif dengan `ps -fp $(cat logs/<run_name>.pid)` atau gunakan `--run-name` berbeda untuk eksperimen terpisah.
 - **`ERROR: data/prepared/manifest.json tidak ditemukan`:** Pastikan `HF_PREPARED_REPO` terisi di `.env` (untuk auto-download saat `run_b300.sh`), atau transfer manual folder `data/prepared/` via `rsync` / `.venv/bin/python src/hf_data_sync.py download`.
