@@ -15,6 +15,7 @@ from pathlib import Path
 
 try:
     from .checkpoint_mirrors import (
+        hf_restore_wandb_run_id,
         make_mirror_callback,
         stage_latest_checkpoint,
         sync_file_with_timeout,
@@ -35,6 +36,7 @@ try:
     )
 except ImportError:
     from checkpoint_mirrors import (
+        hf_restore_wandb_run_id,
         make_mirror_callback,
         stage_latest_checkpoint,
         sync_file_with_timeout,
@@ -676,8 +678,12 @@ def main() -> None:
         print(json.dumps(meta_out, indent=2))
         return
 
-    if args.resume and rclone_dest:
-        rclone_restore_wandb_run_id(rclone_dest, cfg.run_name, Path(cfg.work_dir))
+    hf_mirror_repos = resolve_hf_mirror_repos(args.hf_mirror_repos)
+    if args.resume:
+        if rclone_dest:
+            rclone_restore_wandb_run_id(rclone_dest, cfg.run_name, Path(cfg.work_dir))
+        if hf_mirror_repos:
+            hf_restore_wandb_run_id(hf_mirror_repos, cfg.run_name, Path(cfg.work_dir))
 
     run_id_path = Path(cfg.work_dir) / "wandb_run_id.txt"
     has_existing_ckpts = any(trainer_ckpt_dir.glob("checkpoint-*")) or (Path(cfg.work_dir) / "validation_metrics.json").is_file()
@@ -730,7 +736,6 @@ def main() -> None:
         os.environ["WANDB_ENTITY"] = resolved_entity
 
     enable_wandb_ckpt = cfg.enable_wandb_ckpt_artifact
-    hf_mirror_repos = resolve_hf_mirror_repos(args.hf_mirror_repos)
     log_file = Path(args.log_file).expanduser().resolve() if args.log_file else None
     trainer.add_callback(
         make_mirror_callback(
