@@ -359,15 +359,16 @@ Sebelum memulai full training ribuan step, lakukan smoke test singkat di **B300*
 ```bash
 # Direkomendasikan: jalankan lewat run_b300.sh agar alur identik dengan full run
 # (otomatis unduh data/prepared jika belum ada, pakai nohup + log, & push HF Mirror + W&B)
+SMOKE_RUN="smoke-b300-$(date +%Y%m%d-%H%M%S)"
 bash scripts/run_b300.sh \
+  --run-name "$SMOKE_RUN" \
   --smoke-test \
   --smoke-filter-overlong \
   --max-length 4096 \
-  --wandb-project "${WANDB_PROJECT:-aitf-sr5-sft}-smoke" \
-  --run-name "smoke-b300-$(date +%Y%m%d-%H%M%S)"
+  --wandb-project aitf-sr-sft-smoke
 
-# Pantau log real-time:
-tail -F logs/smoke-b300-*.log
+# Pantau log real-time (aman Ctrl+C tanpa mematikan proses):
+tail -F "logs/${SMOKE_RUN}.log"
 ```
 
 Catatan alternatif:
@@ -412,19 +413,23 @@ Setelah smoke test lulus di node **B300**:
 Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter` terbentuk):
 
 ```bash
-# 1. Evaluasi pada 2.110 percakapan held-out test (metrik generation + schema + judging + BERTScore + log ke W&B)
-.venv/bin/python src/run_hpc.py evaluate \
+mkdir -p logs
+
+# 1. Evaluasi pada 2.110 percakapan held-out test (metrik generation + schema + judging + BERTScore)
+nohup .venv/bin/python -u src/run_hpc.py evaluate \
   --prepared-dir data/prepared \
   --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
   --output-dir outputs/eval_b300 \
-  --profile b300
+  --profile b300 > logs/eval_b300.log 2>&1 < /dev/null &
+tail -F logs/eval_b300.log
 
-# 2. Merge LoRA adapter menjadi model 16-bit penuh & push opsional ke HF / rclone (otomatis baca RCLONE_REMOTE_DEST bila diset)
-.venv/bin/python src/run_hpc.py merge \
+# 2. Merge LoRA adapter menjadi model 16-bit penuh & push opsional ke HF (ganti repo tujuan)
+nohup .venv/bin/python -u src/run_hpc.py merge \
   --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter \
   --output-dir outputs/merged_b300_16bit \
   --profile b300 \
-  --push-repo <org_atau_user>/<nama_model_akhir>
+  --push-repo <org_atau_user>/<nama_model_akhir> > logs/merge_b300.log 2>&1 < /dev/null &
+tail -F logs/merge_b300.log
 ```
 
 ---
