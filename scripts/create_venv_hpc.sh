@@ -18,7 +18,7 @@ resolve_base_python() {
   if command -v uv >/dev/null 2>&1; then
     for ver in 3.12 3.11 3.10 3.13; do
       local found
-      if found="$(uv python find "$ver" 2>/dev/null)" && [[ -x "$found" ]]; then
+      if found="$(uv python find --no-project "$ver" 2>/dev/null)" && [[ -x "$found" ]] && [[ "$found" != "$VENV_DIR"/* ]]; then
         echo "$found"
         return 0
       fi
@@ -26,8 +26,10 @@ resolve_base_python() {
   fi
   for cand in python3.12 python3.11 python3.10 python3.13 python3; do
     if command -v "$cand" >/dev/null 2>&1; then
-      if "$cand" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" 2>/dev/null; then
-        command -v "$cand"
+      local cand_path
+      cand_path="$(command -v "$cand")"
+      if [[ "$cand_path" != "$VENV_DIR"/* ]] && "$cand_path" -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" 2>/dev/null; then
+        echo "$cand_path"
         return 0
       fi
     fi
@@ -49,13 +51,17 @@ for arg in "$@"; do
 done
 
 BASE_PYTHON="$(resolve_base_python)"
-echo "[1/4] Membuat virtualenv di $VENV_DIR memakai $BASE_PYTHON (USE_SYSTEM_TORCH=$USE_SYSTEM_TORCH)..."
-if [[ "$USE_SYSTEM_TORCH" == "1" ]]; then
-  "$BASE_PYTHON" -m venv --system-site-packages "$VENV_DIR"
-elif command -v uv >/dev/null 2>&1; then
-  uv venv --seed --python "$BASE_PYTHON" "$VENV_DIR"
+if [[ -x "$VENV_DIR/bin/python" ]]; then
+  echo "[1/4] Menggunakan virtualenv yang sudah ada di $VENV_DIR..."
 else
-  "$BASE_PYTHON" -m venv "$VENV_DIR"
+  echo "[1/4] Membuat virtualenv di $VENV_DIR memakai $BASE_PYTHON (USE_SYSTEM_TORCH=$USE_SYSTEM_TORCH)..."
+  if [[ "$USE_SYSTEM_TORCH" == "1" ]]; then
+    "$BASE_PYTHON" -m venv --system-site-packages "$VENV_DIR"
+  elif command -v uv >/dev/null 2>&1; then
+    uv venv --clear --seed --python "$BASE_PYTHON" "$VENV_DIR"
+  else
+    "$BASE_PYTHON" -m venv "$VENV_DIR"
+  fi
 fi
 
 pip_install() {
