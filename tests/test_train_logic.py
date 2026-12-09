@@ -105,25 +105,31 @@ class TrainLogicTests(unittest.TestCase):
         self.assertEqual(cfg.micro_bs, 16)
         self.assertEqual(cfg.grad_acc, 1)
 
-    def test_wandb_ckpt_artifact_enabled_automatically_when_online(self):
-        online_args = train.build_parser().parse_args([
-            "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--wandb-mode", "online"
-        ])
-        self.assertTrue(train.resolve_wandb_ckpt_artifact(online_args))
+    def test_wandb_settings_are_fixed_online_in_config_without_disable_flags(self):
+        parser = train.build_parser()
+        option_strings = {opt for action in parser._actions for opt in action.option_strings}
+        self.assertNotIn("--wandb-mode", option_strings)
+        self.assertNotIn("--disable-wandb-ckpt-artifact", option_strings)
+        self.assertNotIn("--enable-wandb-ckpt-artifact", option_strings)
 
-        disabled_flag = train.build_parser().parse_args([
-            "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--wandb-mode", "online", "--disable-wandb-ckpt-artifact"
-        ])
-        self.assertFalse(train.resolve_wandb_ckpt_artifact(disabled_flag))
+        full_cfg = config.ContentExpertConfig(profile="b300")
+        self.assertEqual(full_cfg.wandb_mode, "online")
+        self.assertTrue(full_cfg.enable_wandb_ckpt_artifact)
+        self.assertEqual(full_cfg.wandb_project, "aitf-sr5-sft")
 
-        offline_args = train.build_parser().parse_args([
-            "--prepared-dir", "/tmp/p", "--output-dir", "/tmp/o", "--wandb-mode", "offline"
-        ])
-        self.assertFalse(train.resolve_wandb_ckpt_artifact(offline_args))
+        smoke_cfg = config.ContentExpertConfig(profile="a100", smoke_test=True)
+        self.assertEqual(smoke_cfg.wandb_mode, "online")
+        self.assertTrue(smoke_cfg.enable_wandb_ckpt_artifact)
+        self.assertEqual(smoke_cfg.wandb_project, "aitf-sr5-sft-smoke")
 
     def test_resolve_wandb_env_fallback(self):
         import os
         from unittest import mock
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WANDB_PROJECT", None)
+            cfg = config.ContentExpertConfig(profile="small_gpu", smoke_test=True)
+            self.assertEqual(cfg.wandb_project, "aitf-sr5-sft-smoke")
 
         with mock.patch.dict(os.environ, {"WANDB_PROJECT": "custom-smoke-proj"}, clear=False):
             cfg = config.ContentExpertConfig(profile="small_gpu", smoke_test=True)
