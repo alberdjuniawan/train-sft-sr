@@ -126,6 +126,78 @@ def _pin_nothink_chat_template(tokenizer) -> tuple[str | None, bool]:
     return orig_template, False
 
 
+def _require_training_template(tokenizer) -> str:
+    from trl.chat_template_utils import get_training_chat_template, has_generation_markers
+
+    training_template = get_training_chat_template(tokenizer)
+    active = training_template or tokenizer.chat_template
+    if not has_generation_markers(active):
+        raise ValueError("Template tokenizer tidak mendukung assistant-only mask TRL")
+    return active
+
+
+def iter_conversation_examples(
+    rows: list[dict],
+    tokenizer,
+    max_length: int,
+    filter_overlong: bool = False,
+    include_thinking_kwargs: bool = True,
+    batch_size: int = 256,
+):
+    """Emit one full conversation (`messages`) per row for single-pass multi-turn SFT."""
+    active_template = _require_training_template(tokenizer)
+    enable_thinking = False if include_thinking_kwargs else None
+
+    count = 0
+    longest = 0
+    skipped_overlong = 0
+
+    for offset in range(0, len(rows), batch_size):
+        chunk = rows[offset : offset + batch_size]
+        message_lists = [row["messages"] for row in chunk]
+        lengths = _batch_token_lengths(tokenizer, message_lists, active_template, enable_thinking)
+        for row, messages, length in zip(chunk, message_lists, lengths):
+            if length > max_length:
+                if filter_overlong:
+                    skipped_overlong += 1
+                    continue
+                raise ValueError(
+                    f"Record {row.get('sample_id')} memiliki {length} token > {max_length}; jangan potong diam-diam"
+                )
+            longest = max(longest, length)
+            count += 1
+            example = {"messages": messages}
+            if include_thinking_kwargs:
+                example["chat_template_kwargs"] = {"enable_thinking": False}
+            yield example
+
+    if not count:
+        raise ValueError("Tidak ada target assistant")
+
+    print(
+        f"Percakapan: {len(rows)} | valid: {count} | "
+        f"token maksimum: {longest} | dilewati (>max_length): {skipped_overlong}"
+    )
+
+
+def make_conversation_examples(
+    rows: list[dict],
+    tokenizer,
+    max_length: int,
+    filter_overlong: bool = False,
+    include_thinking_kwargs: bool = True,
+) -> list[dict]:
+    return list(
+        iter_conversation_examples(
+            rows,
+            tokenizer,
+            max_length,
+            filter_overlong=filter_overlong,
+            include_thinking_kwargs=include_thinking_kwargs,
+        )
+    )
+
+
 def iter_examples(
     rows: list[dict],
     tokenizer,
@@ -136,13 +208,7 @@ def iter_examples(
     batch_size: int = 256,
 ):
     """Expand each assistant turn into a prompt/completion example for TRL assistant-only loss."""
-    from trl.chat_template_utils import get_training_chat_template, has_generation_markers
-
-    training_template = get_training_chat_template(tokenizer)
-    if not has_generation_markers(training_template or tokenizer.chat_template):
-        raise ValueError("Template tokenizer tidak mendukung assistant-only mask TRL")
-
-    active_template = training_template or tokenizer.chat_template
+    active_template = _require_training_template(tokenizer)
     enable_thinking = False if include_thinking_kwargs else None
 
     count = 0
@@ -267,26 +333,42 @@ def make_arrow_dataset(
     cache_dir: Path,
     filter_overlong: bool = False,
     include_thinking_kwargs: bool = True,
+    expand_turns: bool = False,
 ):
     from datasets import Dataset
 
     cache_dir.mkdir(parents=True, exist_ok=True)
+    generator = (
+        (
+            lambda: iter_examples(
+                rows,
+                tokenizer,
+                max_length,
+                skip_synthetic_initial=skip_synthetic_initial,
+                filter_overlong=filter_overlong,
+                include_thinking_kwargs=include_thinking_kwargs,
+            )
+        )
+        if expand_turns
+        else (
+            lambda: iter_conversation_examples(
+                rows,
+                tokenizer,
+                max_length,
+                filter_overlong=filter_overlong,
+                include_thinking_kwargs=include_thinking_kwargs,
+            )
+        )
+    )
     return Dataset.from_generator(
-        lambda: iter_examples(
-            rows,
-            tokenizer,
-            max_length,
-            skip_synthetic_initial=skip_synthetic_initial,
-            filter_overlong=filter_overlong,
-            include_thinking_kwargs=include_thinking_kwargs,
-        ),
+        generator,
         cache_dir=str(cache_dir),
         keep_in_memory=False,
         fingerprint=uuid.uuid4().hex,
     )
 
 
-def cached_trainer_class(base_class, cache_root: Path, cache_key: str, shard_size: int = 50_000):
+def cached_trainer_class(base_class, cache_root: Path, cache_key: str, shard_size: int = 25_000):
     from datasets import concatenate_datasets, load_from_disk
 
     class CachedSFTTrainer(base_class):
@@ -367,6 +449,7 @@ def compute_cache_identity(
     train_limit: int | None,
     validation_limit: int | None,
     source_sha256: str,
+    expand_turns: bool = False,
 ) -> tuple[dict, str]:
     identity = {
         "split_sha256": expected_hashes,
@@ -378,6 +461,7 @@ def compute_cache_identity(
         "train_limit": train_limit,
         "validation_limit": validation_limit,
         "skip_synthetic_initial": cfg.skip_synthetic_initial,
+        "expand_turns": expand_turns,
         "source_sha256": source_sha256,
         "versions": {
             name: importlib.metadata.version(name)
@@ -417,6 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-generation-eval", action="store_true")
     parser.add_argument("--final-weights", action="store_true")
     parser.add_argument("--smoke-filter-overlong", action="store_true")
+    parser.add_argument("--expand-turns", action="store_true")
     parser.add_argument("--allow-torch-attention", action="store_true")
     parser.add_argument("--wandb-project", default=None)
     parser.add_argument("--wandb-entity", default=None)
@@ -580,6 +665,7 @@ def main() -> None:
             train_limit=train_limit,
             validation_limit=validation_limit,
             source_sha256=source_sha256,
+            expand_turns=args.expand_turns,
         )
         cache_root = prepared / "tokenized_cache"
         cache_dir = cache_root / cache_key
@@ -630,6 +716,7 @@ def main() -> None:
                 arrow_tmp_root / uuid.uuid4().hex,
                 filter_overlong=filter_overlong,
                 include_thinking_kwargs=not nothink_pinned,
+                expand_turns=args.expand_turns,
             )
             val_ds = make_arrow_dataset(
                 val_rows,
@@ -639,6 +726,7 @@ def main() -> None:
                 arrow_tmp_root / uuid.uuid4().hex,
                 filter_overlong=filter_overlong,
                 include_thinking_kwargs=not nothink_pinned,
+                expand_turns=args.expand_turns,
             )
             print(f"Train targets: {len(train_ds)} | validation targets: {len(val_ds)}")
             del train_rows
@@ -680,7 +768,7 @@ def main() -> None:
                 output_dir=str(trainer_ckpt_dir),
                 run_name=cfg.run_name,
                 assistant_only_loss=True,
-                completion_only_loss=True,
+                completion_only_loss=bool(args.expand_turns),
                 max_length=cfg.max_seq_length,
                 dataset_num_proc=cfg.dataset_num_proc,
                 dataloader_num_workers=cfg.dataloader_num_workers,
