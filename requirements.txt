@@ -1,6 +1,12 @@
-# Install PyTorch sesuai versi CUDA HPC (mis. CUDA 12.8/13.0 untuk Blackwell B300) terlebih dahulu,
+# Install PyTorch sesuai versi CUDA HPC (mis. CUDA 12.8/13.0/13.2 untuk Blackwell B300) terlebih dahulu,
 # lalu install paket di bawah ini ke environment terisolasi (.venv / conda).
-unsloth
+# `unsloth>=2026.12.5` diinstall terpisah dengan `--no-deps` di `scripts/create_venv_hpc.sh`
+# agar resolver tidak backtrack ke unsloth 2025.x akibat cap PyPI pada torch 2.15 / transformers 5.18 / datasets 5.x.
+unsloth-zoo[huggingface]>=2026.12.4
+json5
+nest-asyncio
+structlog
+tyro
 flash-linear-attention
 transformers==5.18.0
 trl==1.14.1
