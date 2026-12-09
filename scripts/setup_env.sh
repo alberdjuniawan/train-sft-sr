@@ -29,7 +29,7 @@ import os, shutil, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path("src").resolve()))
-from config import _netrc_wandb_hosts, has_wandb_auth, resolve_hf_token
+from config import HARDWARE_PROFILES, _netrc_wandb_hosts, has_wandb_auth, resolve_hf_token
 
 print("Python:", sys.version.split()[0])
 for pkg in ("torch", "unsloth", "unsloth_zoo", "transformers", "trl", "peft", "datasets", "huggingface_hub", "wandb", "fla"):
@@ -54,7 +54,8 @@ try:
 except Exception as exc:
     print("GPU check error:", exc)
 
-hf_ok = bool(resolve_hf_token())
+hf_token = resolve_hf_token()
+hf_ok = bool(hf_token)
 hf_src = "env HF_TOKEN" if os.environ.get("HF_TOKEN") else ("hf login cache" if hf_ok else "NOT SET")
 wb_hosts = sorted(_netrc_wandb_hosts())
 wb_env_key = os.environ.get("WANDB_API_KEY", "").strip()
@@ -67,6 +68,18 @@ wb_src = (
 print("rclone:", shutil.which("rclone") or "NOT INSTALLED")
 print("RCLONE_REMOTE_DEST:", os.environ.get("RCLONE_REMOTE_DEST") or "(belum diset)")
 print("HF auth:", f"OK ({hf_src})" if hf_ok else "NOT SET (jalankan `hf auth login` atau isi HF_TOKEN)")
+if hf_ok:
+    base_model_id = HARDWARE_PROFILES["b300"]["model_id"]
+    try:
+        from huggingface_hub import HfApi
+
+        HfApi(token=hf_token).model_info(base_model_id)
+        print(f"HF base model access: OK ({base_model_id})")
+    except Exception as exc:
+        print(
+            f"  [WARN] Token HF aktif belum bisa membaca repo private {base_model_id} ({type(exc).__name__}). "
+            "Jika memakai fine-grained HF_TOKEN, aktifkan permission Read ke org/repo aitf-ub-b2-2026/ub-sr-all-cpt."
+        )
 print("W&B auth:", f"OK ({wb_src})" if wb_ok else "NOT SET (jalankan `wandb login` atau isi WANDB_API_KEY)")
 if wb_env_key and len(wb_env_key) < 40:
     print(f"  [WARN] WANDB_API_KEY hanya {len(wb_env_key)} karakter (minimal 40 karakter); cek .env atau env container.")
