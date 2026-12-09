@@ -30,14 +30,16 @@ train-sft-sr/
 │   ├── train.py                 # Pretokenize (--pretokenize-only), training, W&B resume, & artifact sync
 │   ├── evaluate.py              # Evaluasi held-out test split (ROUGE, BLEU, JSON schema, judging MAE, BERTScore)
 │   ├── merge_and_push.py        # Merge LoRA adapter ke 16-bit & upload opsional ke HF / rclone
+│   ├── mock_runtime.py          # Runtime mock GPU CPU-only untuk E2E unittest & smoke mock live
 │   └── run_hpc.py               # CLI terpadu untuk seluruh tahap
 ├── scripts/
 │   ├── create_venv_hpc.sh       # Buat .venv terisolasi + install deps + daftarkan kernel JupyterLab
 │   ├── setup_env.sh             # Preflight check PyTorch, CUDA/BF16, Unsloth, FLA, rclone, HF, W&B
+│   ├── run_smoke_mock_live.py   # Smoke test lokal verbose tanpa GPU (W&B grafik/artifact + HF + resume nyata)
 │   ├── run_smoke_small_gpu.sh   # Smoke test nyata GPU kecil (Qwen/Qwen3.5-0.8B, 10 step, subset kecil)
 │   ├── run_b300.sh              # Launcher B300 (pretokenize -> train/auto-resume -> rclone flush on exit)
 │   └── sync_rclone.sh           # Helper manual push/pull/status via rclone
-└── tests/                       # 27 unit test & E2E mock test (jalan di laptop dalam ~6 detik)
+└── tests/                       # 34 unit test & E2E mock test (jalan di laptop dalam ~7 detik)
 ```
 
 ---
@@ -104,22 +106,25 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
 
 Pipeline ini mendukung **2 level pengujian** sebelum full run B300:
 
-### A. Local E2E Mock Test di Laptop (Tanpa GPU / Tanpa Install CUDA)
-Disediakan di [tests/test_local_e2e_mock.py](tests/test_local_e2e_mock.py) dan seluruh suite `tests/`:
+### A. Local E2E Mock Test & Live Mock Smoke di Laptop (Tanpa GPU / Tanpa Install CUDA)
+Disediakan di [tests/test_local_e2e_mock.py](tests/test_local_e2e_mock.py) (offline) dan [scripts/run_smoke_mock_live.py](scripts/run_smoke_mock_live.py) (online ke W&B & HF nyata tanpa perlu download PyTorch CUDA `2,7 GB`):
 
 ```bash
+# 1. Offline unittest lengkap (tanpa jaringan/kredensial):
 python3 -m unittest discover -s tests -v
-# Atau khusus E2E mock:
-python3 -m unittest tests/test_local_e2e_mock.py -v
+
+# 2. Live verbose smoke mock di laptop (butuh .env: push nyata ke HF Mirror & grafik/Artifact W&B + uji resume):
+uv pip install --python .venv/bin/python wandb rouge-score sacrebleu transformers==5.18.0 huggingface-hub jinja2
+.venv/bin/python -u scripts/run_smoke_mock_live.py
 ```
 
 **Kegunaan & yang benar-benar diuji tanpa mock:**
-- Memvalidasi SHA-256 `manifest.json` dan membaca cuplikan data nyata dari `data/prepared/` (`12` train = `61` target assistant, `6` validation = `30` target assistant).
+- Memvalidasi SHA-256 `manifest.json` dan membaca cuplikan data nyata dari `data/prepared/` (default `16` train / `8` val / `4` test seimbang antar-task).
 - Menjalankan `iter_examples()` memakai **tokenizer asli `aitf-ub-b2-2026/ub-sr-all-cpt`** dan membuktikan tidak ada error `chat_template` / batas token.
 - Menjalankan orkestrasi penuh `train.main()` untuk 3 tahap berturut-turut:
   1. `--pretokenize-only` → membangun shard cache dan marker `.complete`.
-  2. Training awal → reuse cache, menyimpan `checkpoint-5` & `checkpoint-10`, melakukan rotasi lokal, sinkronisasi ke remote `rclone` tiruan, dan mencatat `COMMITTED` di W&B Artifact tiruan.
-  3. Simulasi pindah node (menghapus direktori run lokal) lalu `--resume` → memulihkan `wandb_run_id.txt`, menyambung run W&B yang sama (`resume="allow"`), dan me-stage ulang `checkpoint-10` + `checkpoint-5`.
+  2. Training awal (step `1..5` pada mode live) → reuse cache, mengirim grafik `train/*` & `eval/loss` ke W&B online, menyimpan `checkpoint-5`, melakukan rotasi lokal, sinkronisasi ke HF Mirror / W&B Artifact nyata, lalu simulasi job terhenti.
+  3. Simulasi pindah node (menghapus direktori run lokal) lalu `--resume` → memulihkan `wandb_run_id.txt` & `checkpoint-5` dari mirror nyata, menyambung run W&B yang sama (`resume="allow"`) hingga step `10`, mengevaluasi `validation_generation_samples.jsonl` (`ROUGE`, `BLEU`, JSON schema, tabel sampel W&B), serta upload `best_adapter/` ke HF.
 
 **Batas kejujuran test lokal ini:**
 - `torch`, `unsloth`, `fla`, `trl`, `datasets`, `wandb`, dan binary `rclone` disimulasikan (*mock*) karena laptop tanpa environment HPC penuh; artinya kompatibilitas kernel CUDA/Triton/FLA dan pemakaian VRAM riil tetap wajib dicek dengan smoke test GPU nyata di HPC.
