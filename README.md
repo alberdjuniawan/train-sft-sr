@@ -458,7 +458,7 @@ Setelah smoke test lulus di node **B300**:
 
 ---
 
-### Langkah 8: Evaluasi Held-Out Test & Merge Model 16-Bit
+### Langkah 8: Merge Model 16-Bit & Evaluasi Held-Out Test (W&B)
 
 Setelah full training selesai (`outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter` terbentuk), jalankan satu per satu:
 
@@ -466,23 +466,23 @@ Pastikan folder `logs/` ada:
 ```bash
 mkdir -p logs
 ```
-Jalankan evaluasi held-out test (`2.110` percakapan) via `nohup`:
+Merge `best_adapter` menjadi model `16-bit` penuh dan push ke Hugging Face (`aitf-ub-b2-2026/ub-sr-all-sft`):
 ```bash
-nohup .venv/bin/python -u src/run_hpc.py evaluate --prepared-dir data/prepared --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/eval_b300 --profile b300 > logs/eval_b300.log 2>&1 < /dev/null &
-```
-Pantau log evaluasi:
-```bash
-tail -F logs/eval_b300.log
-```
-Setelah evaluasi selesai, jalankan merge LoRA 16-bit (+ push ke Hugging Face) via `nohup`:
-```bash
-nohup .venv/bin/python -u src/run_hpc.py merge --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/merged_b300_16bit --profile b300 --push-repo <org_atau_user>/<nama_model_akhir> > logs/merge_b300.log 2>&1 < /dev/null &
+nohup .venv/bin/python -u src/run_hpc.py merge --adapter outputs/runs/sft-mixed-tim2-tim5-b300/best_adapter --output-dir outputs/merged_b300_16bit --profile b300 --push-repo aitf-ub-b2-2026/ub-sr-all-sft > logs/merge_b300.log 2>&1 < /dev/null &
 ```
 Pantau log merge:
 ```bash
 tail -F logs/merge_b300.log
 ```
-*(Catatan: pada `evaluate`, tambahkan `--generation-samples 200` atau `--skip-bertscore` sebelum `>` jika ingin lebih cepat pada `2.110` baris penuh; `--max-test-rows 15` hanya dipakai untuk smoke test cepat dan jangan dipakai untuk evaluasi akhir; jangan ubah batas generasi bila ingin tetap tanpa crop.)*
+Setelah merge selesai, jalankan evaluasi model `outputs/merged_b300_16bit` (`eval_loss` penuh pada seluruh `2.110` baris `test` + generasi berimbang `300` sampel mencakup `20` sampel per stratum di ke-15 strata `tim2`/`tim5`, batched `16` dengan auto-resume + BERTScore GPU + log lengkap ke W&B):
+```bash
+nohup .venv/bin/python -u src/run_hpc.py evaluate --prepared-dir data/prepared --model outputs/merged_b300_16bit --output-dir outputs/eval_b300 --profile b300 --generation-samples 300 --generation-batch-size 16 --resume --run-name eval-b300-sft-300 --wandb-project aitf-sr-sft > logs/eval_b300.log 2>&1 < /dev/null &
+```
+Pantau log evaluasi:
+```bash
+tail -F logs/eval_b300.log
+```
+*(Catatan: gunakan `--generation-samples 0` untuk generasi seluruh `2.110` baris bila memakai server `--vllm-url http://127.0.0.1:8000/v1 --vllm-concurrency 24 --skip-loss`, atau jalankan perintah yang sama dengan `--model aitf-ub-b2-2026/ub-sr-all-cpt --output-dir outputs/eval_b300_base --run-name eval-b300-base-300` bila ingin membandingkan before vs after SFT di W&B.)*
 
 ---
 
