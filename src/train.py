@@ -381,22 +381,17 @@ def resolve_hf_mirror_repos(cli_repos: list[str] | None) -> list[str]:
 
 def log_validation_generation(generation: dict, samples_path: Path, wandb_mod: object, flatten_fn) -> None:
     """Log flattened validation generation metrics and saved prediction samples table to W&B."""
+    try:
+        from .evaluate import build_prediction_wandb_table
+    except ImportError:
+        from evaluate import build_prediction_wandb_table
+
     flat = {"validation_generation/" + k: v for k, v in flatten_fn(generation).items()}
     if flat:
         wandb_mod.log(flat)
-    if samples_path.is_file() and hasattr(wandb_mod, "Table"):
-        columns = [
-            "sample_id", "source", "task", "status",
-            "reference", "prediction", "output_tokens", "generation_latency_seconds",
-        ]
-        rows = []
-        for line in samples_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            item = json.loads(line)
-            rows.append([item.get(col) for col in columns])
-        if rows:
-            wandb_mod.log({"validation_generation/samples": wandb_mod.Table(columns=columns, data=rows)})
+    table = build_prediction_wandb_table(samples_path, wandb_mod)
+    if table is not None:
+        wandb_mod.log({"validation_generation/samples": table})
 
 
 def main() -> None:
