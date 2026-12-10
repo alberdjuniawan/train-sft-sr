@@ -403,6 +403,39 @@ def cmd_merge(args: argparse.Namespace) -> None:
     run(command)
 
 
+def cmd_compare(args: argparse.Namespace) -> None:
+    command = [
+        sys.executable,
+        "-u",
+        str(SRC_DIR / "compare_eval.py"),
+        "--before-dir", str(args.before_dir.expanduser().resolve()),
+        "--after-dir", str(args.after_dir.expanduser().resolve()),
+        "--profile", args.profile,
+        "--before-label", args.before_label,
+        "--after-label", args.after_label,
+        "--sample-limit", str(args.sample_limit),
+    ]
+    if args.output_dir:
+        command.extend(("--output-dir", str(args.output_dir.expanduser().resolve())))
+    if args.run_dir:
+        command.extend(("--run-dir", str(args.run_dir.expanduser().resolve())))
+    if args.wandb_run_id:
+        command.extend(("--wandb-run-id", args.wandb_run_id))
+    if args.wandb_project:
+        command.extend(("--wandb-project", args.wandb_project))
+    if args.wandb_entity:
+        command.extend(("--wandb-entity", args.wandb_entity))
+    if args.run_name:
+        command.extend(("--run-name", args.run_name))
+    if args.skip_charts:
+        command.append("--skip-charts")
+    if args.no_wandb:
+        command.append("--no-wandb")
+    if args.no_after_test_scalars:
+        command.append("--no-after-test-scalars")
+    run(command)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Runner terintegrasi SFT B300 & GPU kecil")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -525,6 +558,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--upload-only", action="store_true")
     p.add_argument("--rclone-dest", default=None)
     p.set_defaults(func=cmd_merge)
+
+    p = commands.add_parser("compare", help="Bandingkan hasil eval Before vs After SFT dan log ke W&B")
+    p.add_argument("--before-dir", type=Path, required=True)
+    p.add_argument("--after-dir", type=Path, required=True)
+    p.add_argument("--output-dir", type=Path, default=None)
+    p.add_argument("--run-dir", type=Path, default=None)
+    p.add_argument("--wandb-run-id", default=None)
+    p.add_argument("--wandb-project", default=None)
+    p.add_argument("--wandb-entity", default=None)
+    p.add_argument("--run-name", default=None)
+    p.add_argument("--profile", choices=tuple(HARDWARE_PROFILES), default="b300")
+    p.add_argument("--before-label", default="Before SFT")
+    p.add_argument("--after-label", default="After SFT")
+    p.add_argument("--sample-limit", type=int, default=60)
+    p.add_argument("--skip-charts", action="store_true")
+    p.add_argument("--no-wandb", action="store_true")
+    p.add_argument("--no-after-test-scalars", action="store_true")
+    p.set_defaults(func=cmd_compare)
 
     return parser
 
