@@ -32,6 +32,7 @@ train-sft-sr/
 │   ├── checkpoint_mirrors.py    # Verifikasi lokal, rotasi (1 best + 4 terbaru), & stage resume lintas mirror
 │   ├── train.py                 # Pretokenize (--pretokenize-only), training (messages + assistant_only_loss), W&B resume, & artifact sync
 │   ├── evaluate.py              # Evaluasi held-out test (--model/--adapter, batch, vLLM, resume, ROUGE, BLEU, JSON schema, judging MAE, GPU BERTScore, W&B tables)
+│   ├── compare_eval.py          # Gabung hasil Before vs After, hitung delta, buat PNG chart, & log ke run W&B via parameter CLI
 │   ├── merge_and_push.py        # Merge LoRA adapter ke 16-bit & upload ke HF / rclone (--public, --upload-only)
 │   ├── mock_runtime.py          # Runtime mock GPU CPU-only untuk E2E unittest & smoke mock live
 │   └── run_hpc.py               # CLI terpadu untuk seluruh tahap
@@ -42,7 +43,7 @@ train-sft-sr/
 │   ├── run_smoke_small_gpu.sh   # Smoke test nyata GPU kecil (Qwen/Qwen3.5-0.8B, 10 step, subset kecil)
 │   ├── run_b300.sh              # Launcher B300 (pretokenize -> train/auto-resume -> rclone flush on exit)
 │   └── sync_rclone.sh           # Helper manual push/pull/status via rclone
-└── tests/                       # 42 unit test & E2E mock test (jalan di laptop dalam ~6 detik)
+└── tests/                       # 47 unit test & E2E mock test (jalan di laptop dalam ~7 detik)
 ```
 
 ---
@@ -97,9 +98,11 @@ Bundle [data/prepared](data/prepared) sudah dibangun secara deterministik (`seed
 
         │
         ▼
-[5. MERGE 16-BIT, EVALUASI HELD-OUT TEST KE W&B, & BERSIHKAN KREDENSIAL]
+[5. MERGE 16-BIT, EVALUASI BEFORE VS AFTER KE W&B, & BERSIHKAN KREDENSIAL]
   • python3 src/run_hpc.py merge --profile b300 ... (merge best_adapter -> 16-bit & push HF; dukung --public / --upload-only)
-  • python3 src/run_hpc.py evaluate --model ... (eval_loss 2.110 baris + generasi berimbang mis. 300 sampel batched 16 atau 2.110 via vLLM -> W&B)
+  • python3 src/run_hpc.py evaluate --model outputs/merged_b300_16bit ... (evaluasi After SFT pada 300 sampel seimbang + 2.110 eval_loss)
+  • python3 src/run_hpc.py evaluate --model aitf-ub-b2-2026/ub-sr-all-cpt ... (evaluasi Before SFT pada 300 sampel yang sama)
+  • python3 src/run_hpc.py compare --before-dir ... --after-dir ... --run-dir ... (gabung Before vs After + PNG chart ke run training W&B via parameter)
   • Di HPC pemerintah: hapus .env / .rclone.conf sementara setelah sync terverifikasi
 ```
 
@@ -122,7 +125,7 @@ Pasang dependensi ringan untuk evaluasi & testing:
 uv pip install --python .venv/bin/python wandb rouge-score sacrebleu transformers==5.18.0 huggingface-hub jinja2
 ```
 
-1. **Offline unittest lengkap** (42 test, tanpa jaringan/kredensial/GPU):
+1. **Offline unittest lengkap** (47 test, tanpa jaringan/kredensial/GPU):
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 ```
@@ -507,9 +510,31 @@ Pantau log evaluasi:
 ```bash
 tail -F logs/eval_b300.log
 ```
-*(Opsional: untuk evaluasi penuh ke-`2.110` baris generasi via server vLLM terpisah gunakan `--generation-samples 0 --vllm-url http://127.0.0.1:8000/v1 --vllm-concurrency 24 --skip-loss`; atau untuk perbandingan before vs after SFT pada `300` soal `test` yang persis sama di W&B, jalankan perintah evaluasi di atas memakai `--model aitf-ub-b2-2026/ub-sr-all-cpt --output-dir outputs/eval_b300_base --run-name eval-b300-base-300`.)*
+*(Opsional: untuk evaluasi penuh ke-`2.110` baris generasi via server vLLM terpisah gunakan `--generation-samples 0 --vllm-url http://127.0.0.1:8000/v1 --vllm-concurrency 24 --skip-loss`.)*
 
-3. **Catatan penting untuk inference (`Transformers` / `vLLM` / `Gradio`):**
+3. **Evaluasi model BEFORE SFT (`aitf-ub-b2-2026/ub-sr-all-cpt`) pada `300` soal `test` yang persis sama:**
+   Karena `balanced_rows()` deterministik, ke-`300` soal `test` dan ke-`2.110` baris `eval_loss` yang dievaluasi persis identik dengan langkah 2:
+```bash
+nohup .venv/bin/python -u src/run_hpc.py evaluate --prepared-dir data/prepared --model aitf-ub-b2-2026/ub-sr-all-cpt --output-dir outputs/eval_b300_base --profile b300 --generation-samples 300 --generation-batch-size 16 --resume --run-name eval-b300-base-300 --wandb-project aitf-sr-sft > logs/eval_b300_base.log 2>&1 < /dev/null &
+```
+Pantau log evaluasi baseline:
+```bash
+tail -F logs/eval_b300_base.log
+```
+
+4. **Gabungkan perbandingan Before vs After + Chart PNG langsung ke run W&B training:**
+   Setelah `eval_b300` dan `eval_b300_base` sama-sama selesai, `src/compare_eval.py` menghitung delta seluruh metrik, merender `eval_comparison_chart.png` & `loss_curve.png` (bila `matplotlib` terpasang), dan menggabungkan `compare/*` (`0` -> `1`), `eval_comparison/*` tabel (`metrics`, `by_source_task`, `samples`), serta gambar chart ke run W&B training secara terparametrisasi (otomatis membaca `<run_dir>/wandb_run_id.txt` atau bisa dioverride via `--wandb-run-id`, `--wandb-project`, `--wandb-entity`).
+
+   *(Opsional jika `matplotlib` belum ada di `.venv`, pasang dulu agar PNG chart ikut terbuat):*
+```bash
+.venv/bin/python -m pip install matplotlib
+```
+   Jalankan perbandingan & upload ke run W&B training yang sudah ada (ganti `--wandb-project` / `--run-dir` bila perlu; tanpa hardcode ID di kode):
+```bash
+.venv/bin/python -u src/run_hpc.py compare --before-dir outputs/eval_b300_base --after-dir outputs/eval_b300 --output-dir outputs/compare_b300 --run-dir outputs/runs/sft-mixed-tim2-tim5-b300 --wandb-project aitf-sr-sft
+```
+
+5. **Catatan penting untuk inference (`Transformers` / `vLLM` / `Gradio`):**
    - Model dilatih dengan `enable_thinking=False`, sehingga setiap panggilan `tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)` harus mempertahankan `enable_thinking=False`.
    - Untuk mode tutor/mentor (Tim 5), gunakan template system prompt dari [prompt_builder.py](src/prompt_builder.py) dan penanda `[EMOSI SISWA: ...]` pada pesan user bila tersedia; untuk generator JSON (Tim 2), sertakan `[SKEMA_KELUARAN]` sesuai format prompt.
    - Jika ingin menjalankan UI Gradio atau vLLM untuk inference interaktif, buat virtualenv terpisah (mis. `.venv-gradio` atau `.venv-eval`) setelah training/evaluasi selesai agar versi `transformers==5.18.0`, `trl==1.14.1`, dan `unsloth` di `.venv` tidak berubah.
