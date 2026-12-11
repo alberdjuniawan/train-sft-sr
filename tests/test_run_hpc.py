@@ -103,14 +103,22 @@ class HpcRunnerTests(unittest.TestCase):
             def update_repo_settings(self, repo_id, private=None, repo_type="model"):
                 events.append(("update_repo_settings", repo_id, private, repo_type))
 
-            def upload_folder(self, folder_path, repo_id, repo_type="model", commit_message=""):
-                events.append(("upload_folder", Path(folder_path).name, repo_id))
+            def upload_folder(self, folder_path, repo_id, repo_type="model", commit_message="", ignore_patterns=None):
+                events.append(("upload_folder", Path(folder_path).name, repo_id, tuple(ignore_patterns or ())))
 
         fake_hf = types.SimpleNamespace(HfApi=_FakeHfApi)
         with tempfile.TemporaryDirectory() as tmp:
             merged_dir = Path(tmp) / "merged_b300_16bit"
             merged_dir.mkdir()
             (merged_dir / "config.json").write_text("{}", encoding="utf-8")
+            (merged_dir / "tokenizer_config.json").write_text(
+                '{"eos_token": "<|endoftext|>", "pad_token": "<|vision_pad|>", "added_tokens_decoder": {"248044": {"content": "<|endoftext|>"}, "248046": {"content": "<|im_end|>"}, "248055": {"content": "<|vision_pad|>"}}}',
+                encoding="utf-8",
+            )
+            (merged_dir / "generation_config.json").write_text(
+                '{"eos_token_id": 248044, "use_cache": true}',
+                encoding="utf-8",
+            )
             with (
                 mock.patch.dict(sys.modules, {"huggingface_hub": fake_hf}),
                 mock.patch.dict(os.environ, {"HF_TOKEN": "hf_test_token_123"}, clear=False),
@@ -128,9 +136,24 @@ class HpcRunnerTests(unittest.TestCase):
             ):
                 merge_and_push.main()
 
+            import json as _json
+            tc_saved = _json.loads((merged_dir / "tokenizer_config.json").read_text(encoding="utf-8"))
+            gc_saved = _json.loads((merged_dir / "generation_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(tc_saved["eos_token"], "<|im_end|>")
+            self.assertEqual(gc_saved["eos_token_id"], [248046, 248044])
+            self.assertEqual(gc_saved["pad_token_id"], 248055)
+
         self.assertIn(("create_repo", "aitf-ub-b2-2026/ub-sr-all-sft", False, True), events)
         self.assertIn(("update_repo_settings", "aitf-ub-b2-2026/ub-sr-all-sft", False, "model"), events)
-        self.assertIn(("upload_folder", "merged_b300_16bit", "aitf-ub-b2-2026/ub-sr-all-sft"), events)
+        self.assertIn(
+            (
+                "upload_folder",
+                "merged_b300_16bit",
+                "aitf-ub-b2-2026/ub-sr-all-sft",
+                (".ipynb_checkpoints", ".ipynb_checkpoints/**", "**/.ipynb_checkpoints/**"),
+            ),
+            events,
+        )
 
 
 if __name__ == "__main__":

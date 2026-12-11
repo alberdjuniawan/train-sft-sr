@@ -8,12 +8,12 @@ from pathlib import Path
 
 try:
     from .config import ContentExpertConfig, HARDWARE_PROFILES, resolve_hf_token, setup_cuda_and_precision
-    from .model_setup import load_model_and_tokenizer
+    from .model_setup import ensure_chatml_eos_configs, load_model_and_tokenizer
     from .rclone_sync import is_rclone_available, _remote_join, _run_rclone
     from .train import load_dotenv_if_present
 except ImportError:
     from config import ContentExpertConfig, HARDWARE_PROFILES, resolve_hf_token, setup_cuda_and_precision
-    from model_setup import load_model_and_tokenizer
+    from model_setup import ensure_chatml_eos_configs, load_model_and_tokenizer
     from rclone_sync import is_rclone_available, _remote_join, _run_rclone
     from train import load_dotenv_if_present
 
@@ -34,9 +34,11 @@ def main() -> None:
     args = parser.parse_args()
 
     out_dir = args.output_dir.expanduser().resolve()
+    tokenizer = None
     if args.upload_only:
         if not (out_dir / "config.json").is_file():
             raise FileNotFoundError(f"Hasil merge lokal belum ditemukan di {out_dir}")
+        ensure_chatml_eos_configs(out_dir)
     else:
         if not args.adapter:
             raise ValueError("--adapter wajib diisi kecuali memakai --upload-only")
@@ -52,7 +54,8 @@ def main() -> None:
 
         out_dir.mkdir(parents=True, exist_ok=True)
         model.save_pretrained_merged(str(out_dir), tokenizer, save_method="merged_16bit")
-        print(f"Merged 16-bit model saved -> {out_dir}")
+        eos_status = ensure_chatml_eos_configs(out_dir, tokenizer=tokenizer)
+        print(f"Merged 16-bit model saved -> {out_dir} | eos_token_id={eos_status['eos_token_id']}")
 
     is_private = not args.public
     if args.push_repo:
@@ -76,6 +79,7 @@ def main() -> None:
             folder_path=str(out_dir),
             repo_id=args.push_repo,
             repo_type="model",
+            ignore_patterns=[".ipynb_checkpoints", ".ipynb_checkpoints/**", "**/.ipynb_checkpoints/**"],
             commit_message=f"Upload merged 16-bit model ({args.run_name})",
         )
         print(f"Pushed merged model -> https://huggingface.co/{args.push_repo}")

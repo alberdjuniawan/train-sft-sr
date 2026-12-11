@@ -238,13 +238,13 @@ def summarize_inference(timing_by_group) -> dict:
     return result
 
 
-def _resolve_eos_token_ids(tokenizer) -> set[int]:
-    eos = getattr(tokenizer, "eos_token_id", None)
-    if eos is None:
-        return set()
-    if isinstance(eos, (list, tuple, set)):
-        return {int(tok_id) for tok_id in eos if tok_id is not None}
-    return {int(eos)}
+def _resolve_eos_token_ids(tokenizer, model=None) -> set[int]:
+    try:
+        from .model_setup import resolve_chatml_eos_token_ids
+    except ImportError:
+        from model_setup import resolve_chatml_eos_token_ids
+
+    return set(resolve_chatml_eos_token_ids(tokenizer, model=model))
 
 
 def _trim_batched_generated_ids(
@@ -436,14 +436,23 @@ def _vllm_stream_completion(
     tokenizer,
     timeout_seconds: int = 1800,
 ) -> tuple[str, int, bool, float, float | None]:
-    payload = json.dumps({
+    try:
+        from .model_setup import resolve_chatml_stop_strings
+    except ImportError:
+        from model_setup import resolve_chatml_stop_strings
+
+    payload_dict = {
         "model": model_name,
         "prompt": prompt,
         "max_tokens": max_tokens,
         "temperature": 0.0,
         "stream": True,
         "stream_options": {"include_usage": True},
-    }).encode("utf-8")
+    }
+    stop_strings = resolve_chatml_stop_strings(tokenizer)
+    if stop_strings:
+        payload_dict["stop"] = stop_strings
+    payload = json.dumps(payload_dict).encode("utf-8")
     req = urllib.request.Request(
         f"{api_base}/completions",
         data=payload,
@@ -700,11 +709,18 @@ def evaluate_generation(
         elif runnable_items:
             import torch
 
+            try:
+                from .model_setup import resolve_chatml_eos_token_ids
+            except ImportError:
+                from model_setup import resolve_chatml_eos_token_ids
+
             cuda_available = torch.cuda.is_available()
-            eos_ids = _resolve_eos_token_ids(tokenizer)
+            ordered_eos = resolve_chatml_eos_token_ids(tokenizer, model=model)
+            eos_ids = set(ordered_eos)
+            eos_arg = (ordered_eos[0] if len(ordered_eos) == 1 else ordered_eos) if ordered_eos else None
             pad_id = getattr(tokenizer, "pad_token_id", None)
-            if pad_id is None and eos_ids:
-                pad_id = next(iter(eos_ids))
+            if pad_id is None and ordered_eos:
+                pad_id = ordered_eos[0]
 
             if batch_size == 1:
                 if use_unsloth_for_inference:
@@ -726,6 +742,7 @@ def evaluate_generation(
                             max_new_tokens=item["generation_limit"],
                             do_sample=False,
                             pad_token_id=pad_id,
+                            **({"eos_token_id": eos_arg} if eos_arg is not None else {}),
                             streamer=streamer,
                         )
                     if cuda_available:
@@ -778,6 +795,7 @@ def evaluate_generation(
                                 max_new_tokens=batch_gen_limit,
                                 do_sample=False,
                                 pad_token_id=pad_id,
+                                **({"eos_token_id": eos_arg} if eos_arg is not None else {}),
                                 use_cache=True,
                             )
                         if cuda_available:

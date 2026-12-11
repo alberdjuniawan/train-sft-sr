@@ -565,6 +565,115 @@ class SmokeMockLiveTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_chatml_eos_ids_and_stop_strings_included_even_with_legacy_eos(self):
+        import numpy as np
+        import model_setup
+
+        class _ChatMLTok:
+            eos_token_id = 248044
+            pad_token_id = 248055
+            padding_side = "right"
+            added_tokens_encoder = {
+                "<|endoftext|>": 248044,
+                "<|im_start|>": 248045,
+                "<|im_end|>": 248046,
+            }
+
+            def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False):
+                return f"[{msgs[-1]['content']}]"
+
+            def __call__(self, texts, padding=False, return_tensors=None, add_special_tokens=False):
+                seqs = [[10, 11] for _ in texts]
+                return {
+                    "input_ids": mock_runtime.FakeTensor(seqs, dtype=np.int64),
+                    "attention_mask": mock_runtime.FakeTensor([[1, 1] for _ in seqs], dtype=np.int64),
+                }
+
+            def decode(self, token_ids, skip_special_tokens=True):
+                vals = [
+                    int(x)
+                    for x in token_ids
+                    if not skip_special_tokens or int(x) not in (248044, 248045, 248046, 248055)
+                ]
+                return " ".join(f"tok{x}" for x in vals)
+
+        seen_eos_args = []
+
+        class _GenModel:
+            device = "cuda:0"
+            generation_config = types.SimpleNamespace(eos_token_id=248044)
+
+            def generate(self, input_ids=None, attention_mask=None, max_new_tokens=16, pad_token_id=None, eos_token_id=None, **kwargs):
+                seen_eos_args.append(eos_token_id)
+                # Model emits <|im_end|> (248046) followed by simulated user turn; eval must trim at 248046
+                rows_out = [list(row) + [101, 248046, 248045, 999] for row in input_ids._arr.tolist()]
+                return mock_runtime.FakeTensor(rows_out, dtype=np.int64)
+
+        tok = _ChatMLTok()
+        mdl = _GenModel()
+        self.assertEqual(model_setup.resolve_chatml_eos_token_ids(tok, model=mdl), [248046, 248044])
+        self.assertEqual(model_setup.resolve_chatml_stop_strings(tok), ["<|im_end|>", "<|im_start|>"])
+        self.assertEqual(evaluate._resolve_eos_token_ids(tok, model=mdl), {248046, 248044})
+
+        fake_torch = types.SimpleNamespace(
+            cuda=types.SimpleNamespace(
+                is_available=lambda: False,
+                synchronize=lambda: None,
+                max_memory_allocated=lambda: 0,
+                max_memory_reserved=lambda: 0,
+            ),
+            inference_mode=mock_runtime.contextlib.nullcontext,
+        )
+        fake_sacrebleu = types.ModuleType("sacrebleu")
+        fake_sacrebleu.corpus_bleu = lambda preds, refs: types.SimpleNamespace(score=100.0)
+        fake_rouge_mod = types.ModuleType("rouge_score.rouge_scorer")
+        fake_rouge_mod.RougeScorer = lambda *a, **k: types.SimpleNamespace(
+            score=lambda ref, pred: {m: types.SimpleNamespace(fmeasure=1.0) for m in ("rouge1", "rouge2", "rougeL")}
+        )
+        fake_rouge_pkg = types.ModuleType("rouge_score")
+        fake_rouge_pkg.rouge_scorer = fake_rouge_mod
+
+        rows = [
+            {
+                "sample_id": "chatml-stop",
+                "task": "materi",
+                "_mix": {"origin": "synthetic"},
+                "messages": [{"role": "user", "content": "Halo"}, {"role": "assistant", "content": "tok101"}],
+            },
+            {
+                "sample_id": "chatml-stop-2",
+                "task": "esai",
+                "_mix": {"origin": "synthetic"},
+                "messages": [{"role": "user", "content": "Tes"}, {"role": "assistant", "content": "tok101"}],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            pred_path = Path(tmp) / "chatml.jsonl"
+            with mock.patch.dict(
+                sys.modules,
+                {
+                    "torch": fake_torch,
+                    "sacrebleu": fake_sacrebleu,
+                    "rouge_score": fake_rouge_pkg,
+                    "rouge_score.rouge_scorer": fake_rouge_mod,
+                },
+            ):
+                res = evaluate.evaluate_generation(
+                    mdl,
+                    tok,
+                    rows,
+                    max_length=64,
+                    limit=0,
+                    max_new_tokens=16,
+                    predictions_path=pred_path,
+                    batch_size=2,
+                    use_unsloth_for_inference=False,
+                )
+            saved = [json.loads(line) for line in pred_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(seen_eos_args, [[248046, 248044]])
+        self.assertEqual([r["prediction"] for r in saved], ["tok101", "tok101"])
+        self.assertEqual(res["reached_generation_limit"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
